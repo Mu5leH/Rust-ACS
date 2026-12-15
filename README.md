@@ -115,7 +115,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Auto-refresh & Periodic Inform global**, pilihan modul refresh.
 - **Ambang redaman optik** manual (`Optimal > Baik > Kritis`).
 - **Autentikasi NBI & CWMP** (tanpa auth / Basic Auth).
-- **Identitas aplikasi & logo** — upload hanya **PNG / JPG / WebP maks 2 MB** (SVG ditolak).
+- **Identitas aplikasi & logo** — upload hanya **PNG / JPG / WebP maks 2 MB** (SVG ditolak), otomatis diperkecil & dikompres ke maks 256×256 px agar halaman tetap cepat.
 - **Login admin**: wajib login aktif default, ganti password.
 - **Keamanan login**: rate limit **maks 5 percobaan gagal**, lockout **15 menit**; mengganti username/password admin langsung **mematikan semua sesi lama**.
 - **Bulk provisioning tanpa script**: ubah URL ACS massal, ganti SuperUser Web GUI massal, atur Periodic Inform global, Auto-Set NTP.

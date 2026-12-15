@@ -50,7 +50,7 @@ export function renderBrandingSection(settings) {
               <button type="button" class="btn btn-sm" data-action="upload-logo">Upload</button>
               <button type="button" class="btn btn-ghost btn-sm" data-action="reset-logo">Reset</button>
             </div>
-            <p class="field-hint">Hanya PNG, JPG, atau WebP maksimal 2MB. SVG tidak diizinkan.</p>
+            <p class="field-hint">Hanya PNG, JPG, atau WebP maksimal 2MB. Logo otomatis diperkecil &amp; dikompres (maks 256&times;256 px). SVG tidak diizinkan.</p>
           </div>
 
           <div class="settings-block">

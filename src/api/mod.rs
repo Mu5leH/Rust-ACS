@@ -2089,25 +2089,46 @@ async fn upload_logo(_headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     }
 }
 
-async fn get_logo() -> impl IntoResponse {
+async fn get_logo(headers: HeaderMap) -> impl IntoResponse {
     for (fname, mime) in [
         ("custom-logo.png", "image/png"),
         ("custom-logo.jpg", "image/jpeg"),
         ("custom-logo.webp", "image/webp"),
     ] {
-        if let Ok(bytes) = std::fs::read(fname) {
+        if let Ok(bytes) = tokio::fs::read(fname).await {
+            let etag = format!("\"{:x}\"", md5::compute(&bytes));
+            let not_modified = headers
+                .get(header::IF_NONE_MATCH)
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.split(',').any(|part| part.trim() == etag))
+                .unwrap_or(false);
+            if not_modified {
+                return (
+                    StatusCode::NOT_MODIFIED,
+                    [
+                        (header::ETAG, etag),
+                        (header::CACHE_CONTROL, "no-cache".to_string()),
+                    ],
+                )
+                    .into_response();
+            }
             return (
                 StatusCode::OK,
                 [
                     (header::CONTENT_TYPE, mime.to_string()),
-                    (header::CACHE_CONTROL, "no-store".to_string()),
+                    (header::CACHE_CONTROL, "no-cache".to_string()),
+                    (header::ETAG, etag),
                 ],
                 bytes,
             )
                 .into_response();
         }
     }
-    StatusCode::NOT_FOUND.into_response()
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CACHE_CONTROL, "no-store".to_string())],
+    )
+        .into_response()
 }
 
 async fn delete_logo() -> impl IntoResponse {

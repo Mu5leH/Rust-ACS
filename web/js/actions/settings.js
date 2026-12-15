@@ -18,6 +18,54 @@ function normalizeInterval(rawValue) {
   return Number.isFinite(parsed) ? Math.max(30, parsed) : 60;
 }
 
+const LOGO_MAX_DIMENSION = 256;
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+}
+
+async function optimizeLogoFile(file) {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Gagal membaca gambar logo'));
+      img.src = objectUrl;
+    });
+
+    const width = image.naturalWidth || image.width;
+    const height = image.naturalHeight || image.height;
+    if (!width || !height) throw new Error('Dimensi logo tidak valid');
+
+    const scale = Math.min(1, LOGO_MAX_DIMENSION / Math.max(width, height));
+    const targetWidth = Math.max(1, Math.round(width * scale));
+    const targetHeight = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Browser tidak mendukung pemrosesan logo');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (file.type === 'image/jpeg') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
+    }
+    ctx.drawImage(image, 0, 0, targetWidth, targetHeight);
+
+    let blob = await canvasToBlob(canvas, 'image/webp', 0.9);
+    if (!blob || blob.type !== 'image/webp') {
+      blob = await canvasToBlob(canvas, 'image/png');
+    }
+    if (!blob) throw new Error('Gagal mengompres logo');
+    return blob;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export async function saveSettings() {
   const interval = normalizeInterval(fieldValue('#s_inform_int', '60'));
   const rxOptimal = Number(fieldValue('#s_rx_optimal', '-20').trim() || '-20');
@@ -140,15 +188,24 @@ export const settingsActions = {
       return;
     }
 
+    let optimized;
+    try {
+      optimized = await optimizeLogoFile(file);
+    } catch (error) {
+      toast(error.message || 'Gagal memproses gambar logo', 'error');
+      return;
+    }
+
     const result = await fetch('/api/upload-logo', {
       method: 'POST',
-      headers: { 'Content-Type': file.type || 'image/png' },
-      body: file,
+      headers: { 'Content-Type': optimized.type || 'image/webp' },
+      body: optimized,
     }).then((response) => response.json());
 
     if (result.ok) {
-      toast('Logo diperbarui');
-      applyLogo();
+      const sizeKb = Math.max(1, Math.round((optimized.size || result.size || 0) / 1024));
+      toast(`Logo diperbarui (${sizeKb} KB)`);
+      applyLogo(true);
     } else {
       toast(result.error || 'Gagal mengunggah logo', 'error');
     }

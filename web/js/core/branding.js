@@ -45,24 +45,23 @@ function setOrbContent(selector, html) {
   if (el) el.innerHTML = html;
 }
 
-export function applyLogo() {
-  fetch('/api/logo')
-    .then((response) => {
-      if (!response.ok) return;
-      const url = '/api/logo?v=' + Date.now();
-      const image = `<img src="${esc(url)}" alt="" class="logo-img">`;
-      setOrbContent('#brandOrb', image);
-      setOrbContent('#loginOrb', image);
+export function applyLogo(forceRefresh = false) {
+  const url = forceRefresh ? `/api/logo?v=${Date.now()}` : '/api/logo';
+  const probe = new Image();
+  probe.onload = () => {
+    const image = `<img src="${esc(url)}" alt="" class="logo-img">`;
+    setOrbContent('#brandOrb', image);
+    setOrbContent('#loginOrb', image);
 
-      let link = document.querySelector("link[rel~='icon']");
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = 'icon';
-        document.head.appendChild(link);
-      }
-      link.href = url;
-    })
-    .catch(() => {});
+    let link = document.querySelector("link[rel~='icon']");
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    link.href = url;
+  };
+  probe.src = url;
 }
 
 export function resetLogoVisual() {
