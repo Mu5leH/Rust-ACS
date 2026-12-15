@@ -8,7 +8,7 @@
 
 [![Rust](https://img.shields.io/badge/Language-Pure%20Rust-orange?style=flat-square)](#)
 [![Binary Size](https://img.shields.io/badge/Binary-~9%20MB-00f5b8?style=flat-square)](#)
-[![RAM Usage](https://img.shields.io/badge/RAM-~32%20MB%20(830%20ONT)-38bdf8?style=flat-square)](#)
+[![RAM Usage](https://img.shields.io/badge/RAM-~32%20MB%20(834%20ONT)-38bdf8?style=flat-square)](#)
 [![Arch](https://img.shields.io/badge/Target-Armbian%20ARM64%20%7C%20Linux%20x86__64-6366f1?style=flat-square)](#)
 [![NBI](https://img.shields.io/badge/GenieACS%20NBI-Port%207557%20Compatible-10b981?style=flat-square)](#)
 
@@ -36,11 +36,13 @@ Terima kasih kepada **Alijaya** atas kontribusi dan fondasi awal project ini.
 
 | Aspek | Stack Lama (GenieACS + MongoDB + Python) | **Rust-ACS (Pure Rust)** |
 | :--- | :--- | :--- |
-| **Pemakaian RAM (830 ONT)** | ~1.300 MB | **~32 MB** |
+| **Pemakaian RAM (834 ONT)** | ~1.300 MB | **~32 MB** |
 | **Jumlah Service** | 5–6 service terpisah | **1 binary tunggal (`systemd`)** |
 | **Database** | MongoDB | **SQLite WAL + connection pool + index** |
 | **Instalasi** | Node.js, npm, MongoDB, Python, pip | **Copy 1 file binary & jalankan** |
 | **Kompatibilitas NBI** | Port `7557` | **Kompatibel Port `7557` (+ Basic Auth opsional)** |
+
+> Uji terbaru: **834 ONT** terdaftar (705 online) — RSS proses **~32 MB**, `systemd` MemoryCurrent **~59 MB** (termasuk page cache).
 
 ---
 
