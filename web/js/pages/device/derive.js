@@ -239,7 +239,19 @@ export function getWlanBand(leaves, idx) {
 }
 
 export function shortBand(band) {
-  return String(band).toLowerCase().includes('5') ? '5G' : '2.4G';
+  const text = String(band ?? '').toLowerCase();
+  if (!text) return '-';
+  return text.includes('5') ? '5G' : '2.4G';
+}
+
+function isActiveHost(host) {
+  const value = String(host?.Active ?? '').trim().toLowerCase();
+  return value === '' || value === '1' || value === 'true' || value === 'yes';
+}
+
+function isWifiHost(host) {
+  const value = String(host?.InterfaceType ?? '').toLowerCase();
+  return value.includes('802.11') || value.includes('wifi') || value.includes('wlan');
 }
 
 export function formatClientRate(raw) {
@@ -278,7 +290,7 @@ export function getWifiSummary(params) {
 
     const hostMatch = param.path.match(/Hosts\.Host\.(\d+)\.(.+)$/);
     if (hostMatch) {
-      hostMap[hostMatch[1]] = hostMap[hostMatch[1]] || {};
+      hostMap[hostMatch[1]] = hostMap[hostMatch[1]] || { idx: parseInt(hostMatch[1], 10) };
       hostMap[hostMatch[1]][hostMatch[2]] = param.value;
     }
   });
@@ -342,8 +354,49 @@ export function getWifiSummary(params) {
     .sort((a, b) => a.wlan - b.wlan || a.idx - b.idx);
 
   const activeWlans = wlans.filter((wlan) => wlan.enabled && wlan.ssid);
+
+  // Sebagian ONT (mis. ZTE F663NV3a) tidak membuka subtree
+  // WLANConfiguration.N.AssociatedDevice.* dan hanya melaporkan TotalAssociations.
+  // Daftar client WiFi yang sebenarnya tersedia di Hosts.Host.* dengan
+  // InterfaceType 802.11 + Active=1, jadi pakai itu sebagai fallback.
+  const loneActiveWlan = activeWlans.length === 1 ? activeWlans[0] : null;
+  const seenMac = new Set(
+    associated
+      .map((client) => String(client.mac || '').toUpperCase())
+      .filter((mac) => mac && mac !== '-'),
+  );
+  const wifiHosts = Object.values(hostMap)
+    .filter((host) => isWifiHost(host) && isActiveHost(host))
+    .sort((a, b) => a.idx - b.idx);
+
+  wifiHosts.forEach((host) => {
+    const mac = String(host.MACAddress || '-');
+    const macKey = mac.toUpperCase();
+    if (mac !== '-' && seenMac.has(macKey)) return;
+    if (mac !== '-') seenMac.add(macKey);
+
+    associated.push({
+      wlan: loneActiveWlan ? loneActiveWlan.idx : null,
+      idx: host.idx,
+      fromHost: true,
+      mac,
+      ip: host.IPAddress || '',
+      name: host.HostName || '',
+      hostName: host.HostName || '',
+      rssi: '',
+      snr: '',
+      radio: loneActiveWlan ? loneActiveWlan.band : '',
+      mode: '',
+      rate: '',
+      auth: '1',
+      isConnected: true,
+      ssid: loneActiveWlan ? loneActiveWlan.ssid : '',
+    });
+  });
+
   const clientsByBand = { '2.4GHz': 0, '5GHz': 0 };
   associated.forEach((client) => {
+    if (!client.radio) return;
     const band = shortBand(client.radio) === '5G' ? '5GHz' : '2.4GHz';
     clientsByBand[band] += 1;
   });
