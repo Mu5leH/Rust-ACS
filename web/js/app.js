@@ -4,7 +4,7 @@ import { checkAuth, login } from './core/auth.js';
 import { applyLogo, syncBranding } from './core/branding.js';
 import { applyStateFromLocation, syncUrlFromState } from './core/router.js';
 import { pageTitles, state } from './core/state.js';
-import { updateAutoPollUi } from './core/status.js';
+import { startAutoPoll, updateAutoPollUi } from './core/status.js';
 import { esc } from './core/utils.js';
 
 import { renderDashboard } from './pages/dashboard.js';
@@ -219,14 +219,6 @@ function startClock() {
   };
   update();
   setInterval(update, 1000);
-}
-
-function startAutoPoll() {
-  setInterval(() => {
-    if (!state.autoPollOn) return;
-    if (state.page === 'devices' && state.selectedDeviceIds.size > 0) return;
-    if (state.page === 'dashboard' || state.page === 'devices') renderPage();
-  }, 15000);
 }
 
 async function initApp() {

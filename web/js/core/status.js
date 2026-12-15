@@ -1,9 +1,36 @@
 import { $ } from './api.js';
-import { state } from './state.js';
+import { refresh } from './actions.js';
+import { AUTO_POLL_OPTIONS, state } from './state.js';
+
+let autoPollTimer = null;
+
+export function formatPollInterval(ms) {
+  return ms >= 60000 ? `${Math.round(ms / 60000)} mnt` : `${Math.round(ms / 1000)} dtk`;
+}
+
+function persistAutoPoll() {
+  try {
+    localStorage.setItem('rust_acs_auto_poll_on', String(state.autoPollOn));
+    localStorage.setItem('rust_acs_auto_poll_ms', String(state.autoPollMs));
+  } catch (_) {}
+}
 
 export function updateAutoPollUi() {
   const button = $('#autoPollBtn');
   const label = $('#autoPollLabel');
+  const select = $('#dashRefreshSelect');
+  const intervalLabel = formatPollInterval(state.autoPollMs);
+
+  if (button) {
+    button.title = state.autoPollOn
+      ? `Jeda muat ulang otomatis (${intervalLabel})`
+      : `Aktifkan muat ulang otomatis (${intervalLabel})`;
+  }
+
+  if (select) {
+    select.value = String(state.autoPollOn ? state.autoPollMs : 0);
+  }
+
   if (!button || !label) return;
 
   const selectedCount = state.selectedDeviceIds.size;
@@ -13,10 +40,45 @@ export function updateAutoPollUi() {
   button.classList.toggle('paused', paused);
 
   if (!state.autoPollOn) {
-    label.textContent = 'Dijeda';
+    label.textContent = 'Manual';
   } else if (heldBySelection) {
     label.textContent = `Dijeda (${selectedCount} dipilih)`;
   } else {
-    label.textContent = 'Auto 15 dtk';
+    label.textContent = `Auto ${intervalLabel}`;
   }
+}
+
+export function startAutoPoll() {
+  if (autoPollTimer) clearTimeout(autoPollTimer);
+
+  const tick = async () => {
+    autoPollTimer = setTimeout(tick, state.autoPollMs);
+    if (!state.autoPollOn) return;
+    if (state.page === 'devices' && state.selectedDeviceIds.size > 0) return;
+    if (state.page === 'dashboard' || state.page === 'devices') await refresh();
+  };
+
+  autoPollTimer = setTimeout(tick, state.autoPollMs);
+}
+
+export function setAutoPollEnabled(enabled) {
+  state.autoPollOn = enabled;
+  persistAutoPoll();
+  startAutoPoll();
+  updateAutoPollUi();
+}
+
+export function setAutoPollInterval(ms) {
+  if (!AUTO_POLL_OPTIONS.some((option) => option.ms === ms)) return;
+
+  if (ms === 0) {
+    setAutoPollEnabled(false);
+    return;
+  }
+
+  state.autoPollMs = ms;
+  state.autoPollOn = true;
+  persistAutoPoll();
+  startAutoPoll();
+  updateAutoPollUi();
 }

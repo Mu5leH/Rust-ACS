@@ -1,5 +1,6 @@
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
+import { AUTO_POLL_OPTIONS, state } from '../core/state.js';
 import { esc, rxMeter } from '../core/utils.js';
 
 export async function renderDashboard(view) {
@@ -21,6 +22,28 @@ export async function renderDashboard(view) {
           <p>Pantau kualitas optik, status koneksi, dan antrean pekerjaan seluruh perangkat.</p>
         </div>
         <div class="page-header-actions">
+          <div class="refresh-control">
+            <select
+              id="dashRefreshSelect"
+              class="input-compact"
+              data-change="set-auto-poll-interval"
+              aria-label="Interval muat ulang otomatis"
+              title="Interval muat ulang otomatis dashboard">
+              ${AUTO_POLL_OPTIONS.map((option) => {
+                const selected = state.autoPollOn ? option.ms === state.autoPollMs : option.ms === 0;
+                const label = option.ms === 0 ? 'Manual' : `Auto ${option.label}`;
+                return `<option value="${option.ms}" ${selected ? 'selected' : ''}>${label}</option>`;
+              }).join('')}
+            </select>
+            <button
+              type="button"
+              class="icon-button"
+              data-action="reload-page"
+              title="Muat ulang sekarang"
+              aria-label="Muat ulang sekarang">
+              ${icon('refresh', 'icon-sm')}
+            </button>
+          </div>
           <button type="button" class="btn btn-ghost btn-sm" data-action="go" data-page="import">
             ${icon('upload', 'icon-sm')} Impor data
           </button>

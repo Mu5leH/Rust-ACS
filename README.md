@@ -4,9 +4,10 @@
 
 # ⚡ Rust-ACS (`rust-acs`)
 
-**Server ACS TR-069 / CWMP 100% Pure Rust — Pengganti GenieACS Super Ringan untuk ISP & RT/RW Net Indonesia**
+**Server ACS TR-069 / CWMP Single-Binary Berbasis Rust — Pengganti GenieACS Super Ringan untuk ISP & RT/RW Net Indonesia**
 
-[![Rust](https://img.shields.io/badge/Language-Pure%20Rust-orange?style=flat-square)](#)
+[![Backend](https://img.shields.io/badge/Backend-Rust%20(Tokio%20%2B%20Axum)-orange?style=flat-square)](#)
+[![Frontend](https://img.shields.io/badge/Frontend-Vanilla%20JS%20%2B%20CSS%20(Embedded)-f7df1e?style=flat-square)](#)
 [![Binary Size](https://img.shields.io/badge/Binary-~9%20MB-00f5b8?style=flat-square)](#)
 [![RAM Usage](https://img.shields.io/badge/RAM-~32%20MB%20(834%20ONT)-38bdf8?style=flat-square)](#)
 [![Arch](https://img.shields.io/badge/Target-Armbian%20ARM64%20%7C%20Linux%20x86__64-6366f1?style=flat-square)](#)
@@ -18,9 +19,20 @@
 
 ## 📖 Tentang Aplikasi
 
-**Rust-ACS** adalah aplikasi **Auto Configuration Server (ACS)** berbasis protokol **TR-069 / CWMP** yang dibangun **100% dari nol menggunakan bahasa Rust** — tanpa Node.js, tanpa Python, dan tanpa MongoDB.
+**Rust-ACS** adalah aplikasi **Auto Configuration Server (ACS)** berbasis protokol **TR-069 / CWMP** dengan **seluruh backend ditulis dari nol dalam bahasa Rust** — tanpa Node.js, tanpa Python, dan tanpa MongoDB. Dashboard Web UI-nya adalah **HTML/CSS/JavaScript vanilla** (tanpa framework, tanpa `npm`, tanpa build step) yang di-embed ke dalam binary saat kompilasi.
 
-Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT Indonesia) dikemas dalam **1 file binary tunggal (~9 MB)** + **1 file database SQLite (WAL mode)**.
+Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT Indonesia) dikemas dalam **1 file binary tunggal (~9 MB)** + **1 file database SQLite (WAL mode)**. Tidak ada runtime eksternal yang perlu dipasang — cukup binary + SQLite.
+
+### 🧱 Stack & Komposisi Kode
+
+| Komponen | Teknologi | Lokasi |
+| :--- | :--- | :--- |
+| **Backend ACS (CWMP, NBI API, DB, Vendor Engine)** | Rust (Tokio + Axum + rusqlite) | `src/` |
+| **Frontend Dashboard** | Vanilla JavaScript, CSS, HTML (tanpa framework/bundler) | `web/` |
+| **Embedding UI ke binary** | `rust-embed` (`#[folder = "web/"]`) | `src/api/mod.rs` |
+| **Installer** | Shell script (`install.sh`) | `install.sh` |
+
+> Catatan: statistik bahasa GitHub menunjukkan campuran **Rust + JavaScript + CSS + HTML + Shell** karena kode frontend ikut tersimpan di repo ini. Istilah *single-binary* merujuk pada hasil deploy: seluruh aset `web/` dikompilasi/embed ke dalam binary Rust, dan dijalankan di browser klien tanpa server Node.js atau proses terpisah.
 
 ---
 
@@ -34,7 +46,7 @@ Terima kasih kepada **Alijaya** atas kontribusi dan fondasi awal project ini.
 
 ---
 
-| Aspek | Stack Lama (GenieACS + MongoDB + Python) | **Rust-ACS (Pure Rust)** |
+| Aspek | Stack Lama (GenieACS + MongoDB + Python) | **Rust-ACS (Rust Backend + Embedded UI)** |
 | :--- | :--- | :--- |
 | **Pemakaian RAM (834 ONT)** | ~1.300 MB | **~32 MB** |
 | **Jumlah Service** | 5–6 service terpisah | **1 binary tunggal (`systemd`)** |
@@ -250,6 +262,6 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 ---
 
 <div align="center">
-Dibangun dengan ⚡ <b>Rust + Tokio + Axum + SQLite</b><br>
+Dibangun dengan ⚡ <b>Rust + Tokio + Axum + SQLite</b> &nbsp;·&nbsp; UI <b>Vanilla JS/CSS</b> ter-embed dalam 1 binary<br>
 Fork &amp; edit dari <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> oleh <b>Alijaya</b>
 </div>

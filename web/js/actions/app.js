@@ -1,7 +1,11 @@
 import { $, toast } from '../core/api.js';
 import { logout } from '../core/auth.js';
 import { state } from '../core/state.js';
-import { updateAutoPollUi } from '../core/status.js';
+import {
+  formatPollInterval,
+  setAutoPollEnabled,
+  setAutoPollInterval,
+} from '../core/status.js';
 import { refresh } from '../core/actions.js';
 
 function setSidebar(open) {
@@ -36,9 +40,21 @@ export const appActions = {
   },
 
   'toggle-auto-poll': () => {
-    state.autoPollOn = !state.autoPollOn;
-    updateAutoPollUi();
-    toast(state.autoPollOn ? 'Muat ulang otomatis 15 detik aktif' : 'Muat ulang otomatis dijeda');
+    const enabled = !state.autoPollOn;
+    setAutoPollEnabled(enabled);
+    toast(enabled
+      ? `Muat ulang otomatis ${formatPollInterval(state.autoPollMs)} aktif`
+      : 'Muat ulang otomatis dijeda');
+  },
+
+  'set-auto-poll-interval': (el) => {
+    const ms = parseInt(el.value, 10);
+    if (!Number.isFinite(ms)) return;
+
+    setAutoPollInterval(ms);
+    toast(ms === 0
+      ? 'Muat ulang otomatis dimatikan (refresh manual)'
+      : `Muat ulang otomatis tiap ${formatPollInterval(ms)}`);
   },
 
   'reload-page': async () => {
