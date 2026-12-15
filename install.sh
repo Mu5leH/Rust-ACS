@@ -8,9 +8,11 @@ INSTALL_DIR="/opt/rust-acs"
 SERVICE_NAME="rust-acs"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+log() { echo "[install] $*"; }
+die() { echo "ERROR: $*" >&2; exit 1; }
+
 if [ "$(id -u)" -ne 0 ]; then
-  echo "Jalankan installer ini sebagai root: sudo bash $0"
-  exit 1
+  die "Jalankan installer ini sebagai root: sudo bash $0"
 fi
 
 # --- 1. Deteksi arsitektur otomatis ---
@@ -25,55 +27,146 @@ case "$RAW_ARCH" in
     ALT_ARCH="arm64"
     ;;
   *)
-    echo "Arsitektur tidak didukung: $RAW_ARCH (didukung: x86_64/amd64, aarch64/arm64)"
-    exit 1
+    die "Arsitektur tidak didukung: $RAW_ARCH (didukung: x86_64/amd64, aarch64/arm64)"
     ;;
 esac
 
-echo "Terdeteksi arsitektur: $RAW_ARCH (target: $BIN_ARCH)"
+log "Terdeteksi arsitektur: $RAW_ARCH (target: $BIN_ARCH)"
 
 # --- 2. Cari binary sesuai arsitektur (atau build otomatis jika belum ada) ---
+binary_matches_arch() {
+  local bin="$1"
+  local info=""
+
+  if command -v readelf >/dev/null 2>&1; then
+    info="$(readelf -h "$bin" 2>/dev/null | awk -F: '/Machine:/{print $2}' || true)"
+  elif command -v file >/dev/null 2>&1; then
+    info="$(file -b "$bin" 2>/dev/null || true)"
+  else
+    return 0
+  fi
+
+  [ -z "$info" ] && return 0
+
+  case "$BIN_ARCH:$info" in
+    x86_64:*X86-64*|x86_64:*x86-64*) return 0 ;;
+    aarch64:*AArch64*|aarch64:*aarch64*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 find_binary() {
   local candidates=(
-    "${RUST_ACS_BIN:-}"
+    "${RUST_ACS_BIN:-${RUST_TR069_BIN:-}}"
     "$SCRIPT_DIR/rust-acs"
     "$SCRIPT_DIR/rust-acs-linux-$BIN_ARCH"
     "$SCRIPT_DIR/rust-acs-linux-$ALT_ARCH"
     "$SCRIPT_DIR/dist/rust-acs-linux-$BIN_ARCH"
     "$SCRIPT_DIR/dist/rust-acs-linux-$ALT_ARCH"
-    "$SCRIPT_DIR/target/release/rust-acs"
     "$SCRIPT_DIR/dist/rust-acs"
+    "$SCRIPT_DIR/target/release/rust-acs"
   )
+  local c
   for c in "${candidates[@]}"; do
-    [ -n "$c" ] && [ -f "$c" ] && { echo "$c"; return 0; }
+    if [ -n "$c" ] && [ -f "$c" ]; then
+      if binary_matches_arch "$c"; then
+        echo "$c"
+        return 0
+      else
+        log "Lewati binary arsitektur tidak cocok: $c" >&2
+      fi
+    fi
   done
   return 1
+}
+
+find_cargo() {
+  local c
+  c="$(command -v cargo 2>/dev/null || true)"
+  [ -n "$c" ] && { echo "$c"; return 0; }
+
+  for c in "$HOME/.cargo/bin/cargo" /root/.cargo/bin/cargo; do
+    [ -x "$c" ] && { echo "$c"; return 0; }
+  done
+
+  if [ -n "${SUDO_USER:-}" ]; then
+    local USER_HOME
+    USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)"
+    if [ -n "$USER_HOME" ] && [ -x "$USER_HOME/.cargo/bin/cargo" ]; then
+      echo "$USER_HOME/.cargo/bin/cargo"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+install_build_prereqs() {
+  local need_pkg=0
+  command -v curl >/dev/null 2>&1 || need_pkg=1
+  if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+    need_pkg=1
+  fi
+  [ "$need_pkg" -eq 0 ] && return 0
+
+  log "Menginstal dependensi build (curl + compiler C)..."
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y
+    apt-get install -y ca-certificates curl build-essential
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y ca-certificates curl gcc gcc-c++ make
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y ca-certificates curl gcc gcc-c++ make
+  elif command -v apk >/dev/null 2>&1; then
+    apk add --no-cache ca-certificates curl build-base
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --noconfirm ca-certificates curl base-devel
+  else
+    die "curl/compiler C belum tersedia dan package manager tidak dikenal. Install manual: curl, ca-certificates, gcc/make."
+  fi
+}
+
+install_rust_toolchain() {
+  install_build_prereqs
+  command -v curl >/dev/null 2>&1 || die "curl tidak tersedia untuk menginstal Rust toolchain."
+
+  local cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+  local rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+
+  log "Rust toolchain belum terpasang, menginstal via rustup..."
+  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | \
+    CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" sh -s -- -y --profile minimal --default-toolchain stable
 }
 
 BIN_SRC="$(find_binary || true)"
 
 if [ -z "$BIN_SRC" ] && [ -f "$SCRIPT_DIR/Cargo.toml" ]; then
-  CARGO_BIN="$(command -v cargo || true)"
-  [ -z "$CARGO_BIN" ] && [ -x "$HOME/.cargo/bin/cargo" ] && CARGO_BIN="$HOME/.cargo/bin/cargo"
-  if [ -z "$CARGO_BIN" ] && [ -n "${SUDO_USER:-}" ]; then
-    USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)"
-    [ -n "$USER_HOME" ] && [ -x "$USER_HOME/.cargo/bin/cargo" ] && CARGO_BIN="$USER_HOME/.cargo/bin/cargo"
+  CARGO_BIN="$(find_cargo || true)"
+  if [ -z "$CARGO_BIN" ]; then
+    install_rust_toolchain
+    CARGO_BIN="$(find_cargo || true)"
+    [ -n "$CARGO_BIN" ] || CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin/cargo"
   fi
-  if [ -n "$CARGO_BIN" ]; then
-    echo "Binary belum tersedia, build otomatis dari source..."
-    (cd "$SCRIPT_DIR" && "$CARGO_BIN" build --release)
-    BIN_SRC="$SCRIPT_DIR/target/release/rust-acs"
+  [ -x "$CARGO_BIN" ] || die "cargo tidak ditemukan setelah instalasi Rust toolchain."
+
+  log "Binary belum tersedia, build otomatis dari source (release)..."
+  if ! (cd "$SCRIPT_DIR" && if [ -f Cargo.lock ]; then "$CARGO_BIN" build --release --locked; else "$CARGO_BIN" build --release; fi); then
+    die "Build release gagal. Pastikan koneksi internet tersedia dan dependensi build terpasang."
   fi
+  BIN_SRC="$SCRIPT_DIR/target/release/rust-acs"
 fi
 
 if [ -z "$BIN_SRC" ] || [ ! -f "$BIN_SRC" ]; then
-  echo "Binary rust-acs untuk arsitektur $BIN_ARCH tidak ditemukan."
-  echo "Pastikan Anda menjalankan installer dari dalam folder repo Rust-ACS,"
-  echo "atau set RUST_ACS_BIN=/path/ke/rust-acs."
+  echo "Binary rust-acs untuk arsitektur $BIN_ARCH tidak ditemukan." >&2
+  echo "Jalankan installer dari dalam folder repo Rust-ACS (pastikan ada Cargo.toml)," >&2
+  echo "atau set RUST_ACS_BIN=/path/ke/rust-acs." >&2
+  echo "Catatan: binary tidak ikut tersimpan di git; pada server fresh installer akan build otomatis (butuh internet untuk rustup + crate)." >&2
   exit 1
 fi
 
-echo "Menggunakan binary: $BIN_SRC"
+binary_matches_arch "$BIN_SRC" || die "Binary $BIN_SRC bukan untuk arsitektur $BIN_ARCH."
+
+log "Menggunakan binary: $BIN_SRC"
 
 # --- 3. Install binary & profiles ---
 mkdir -p "$INSTALL_DIR/profiles"
@@ -88,6 +181,7 @@ if [ -n "$PROFILE_SRC" ]; then
 fi
 
 # --- 4. Buat & jalankan systemd service ---
+mkdir -p /etc/systemd/system
 cat >"/etc/systemd/system/${SERVICE_NAME}.service" <<UNIT
 [Unit]
 Description=Rust-ACS Pure Rust ACS Server
@@ -111,11 +205,16 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 UNIT
 
-systemctl daemon-reload
-systemctl enable "$SERVICE_NAME"
-systemctl restart "$SERVICE_NAME"
-systemctl status "$SERVICE_NAME" --no-pager || true
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+  systemctl enable "$SERVICE_NAME"
+  systemctl restart "$SERVICE_NAME"
+  systemctl status "$SERVICE_NAME" --no-pager || true
+else
+  log "systemd tidak aktif di lingkungan ini; service tidak dijalankan otomatis."
+  log "Jalankan manual: DB_PATH=$INSTALL_DIR/rust-acs.db PROFILES_DIR=$INSTALL_DIR/profiles $INSTALL_DIR/rust-acs"
+fi
 
-IP_ADDR="$(hostname -I 2>/dev/null | awk '{print $1}')"
+IP_ADDR="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 [ -z "$IP_ADDR" ] && IP_ADDR="<IP-SERVER>"
-echo "Selesai! Admin UI: http://${IP_ADDR}:15100 | CWMP: :7547 | NBI: :7557"
+log "Selesai! Admin UI: http://${IP_ADDR}:15100 | CWMP: :7547 | NBI: :7557"
