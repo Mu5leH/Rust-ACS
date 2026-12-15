@@ -61,8 +61,9 @@ export function renderWlanTab({ device, params, editCell }) {
       </tr>`;
   }).join('');
 
+  const hasHostFallback = associated.some((item) => item.fromHost);
   const assocRows = associated.map((item) => {
-    const displayName = item.name || item.hostName || '-';
+    const displayName = item.name || item.hostName || (item.fromHost ? 'Tanpa nama' : '-');
     const rssi = item.rssi !== '' ? `${item.rssi} dBm` : '-';
     const snr = item.snr !== '' ? `${item.snr} dB` : '-';
 
@@ -174,6 +175,9 @@ export function renderWlanTab({ device, params, editCell }) {
     </div>
 
     <h4 class="mb-10">Perangkat WiFi terhubung (${associated.length})</h4>
+    ${hasHostFallback
+      ? '<div class="muted fs-115 gap-bottom">RSSI, SNR, mode, dan rate tidak tersedia dari perangkat ini karena ONT hanya mengirim daftar host WiFi (bukan subtree AssociatedDevice).</div>'
+      : ''}
     <div class="table-wrap">
       <table>
         <thead>
