@@ -1,0 +1,1328 @@
+use anyhow::Result;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, params_from_iter, Connection};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+
+const INIT_SQL: &str = include_str!("../../migrations/001_init.sql");
+const DEVICE_COLUMNS: &str = "id, oui, manufacturer, product_class, model_name, serial_number, \
+    software_version, hardware_version, data_model, vendor_profile, \
+    connection_request_url, connection_request_user, connection_request_pass, \
+    ip_address, last_inform, inform_events, tags, \
+    rx_power, tx_power, temperature, pon_mode, wlan_ssid, wlan_password, \
+    pppoe_username, pppoe_ip, wan_mac, vlan_id, active_devices, uptime_seconds";
+const ONLINE_WINDOW_SQL: &str = "last_inform != '' AND julianday(last_inform) >= julianday('now','-10 minutes')";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct RxThresholds {
+    pub optimal: f64,
+    pub good: f64,
+    pub alarm: f64,
+}
+
+impl Default for RxThresholds {
+    fn default() -> Self {
+        Self {
+            optimal: -20.0,
+            good: -24.0,
+            alarm: -27.0,
+        }
+    }
+}
+
+fn rx_thresholds_from_conn(conn: &Connection) -> Result<RxThresholds> {
+    let read = |key: &str| -> Option<f64> {
+        conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+    };
+    let defaults = RxThresholds::default();
+    let optimal = read("rx_optimal_threshold").unwrap_or(defaults.optimal);
+    let good = read("rx_good_threshold").unwrap_or(defaults.good);
+    let alarm = read("rx_alarm_threshold").unwrap_or(defaults.alarm);
+    if optimal > good && good > alarm {
+        Ok(RxThresholds { optimal, good, alarm })
+    } else {
+        Ok(defaults)
+    }
+}
+
+pub fn now_rfc3339() -> String {
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_default()
+}
+
+pub fn is_recent_rfc3339(ts: &str, max_age_seconds: i64) -> bool {
+    OffsetDateTime::parse(ts, &Rfc3339)
+        .ok()
+        .map(|dt| (OffsetDateTime::now_utc() - dt).whole_seconds().abs() <= max_age_seconds)
+        .unwrap_or(false)
+}
+
+struct PoolInner {
+    path: String,
+    idle: Mutex<Vec<Connection>>,
+    available: Condvar,
+    total: AtomicUsize,
+    max: usize,
+}
+
+struct PooledConn {
+    pool: Arc<PoolInner>,
+    conn: Option<Connection>,
+}
+
+impl Deref for PooledConn {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        self.conn.as_ref().expect("sqlite connection already returned")
+    }
+}
+
+impl DerefMut for PooledConn {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.conn.as_mut().expect("sqlite connection already returned")
+    }
+}
+
+impl Drop for PooledConn {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            if let Ok(mut idle) = self.pool.idle.lock() {
+                idle.push(conn);
+            }
+            self.pool.available.notify_one();
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Db {
+    inner: Arc<PoolInner>,
+}
+
+fn open_connection(path: &str) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "PRAGMA busy_timeout = 5000;
+         PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA cache_size = -2048;
+         PRAGMA temp_store = MEMORY;",
+    )?;
+    Ok(conn)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceRecord {
+    pub id: String,
+    pub oui: String,
+    pub manufacturer: String,
+    pub product_class: String,
+    pub model_name: String,
+    pub serial_number: String,
+    pub software_version: String,
+    pub hardware_version: String,
+    pub data_model: String,
+    pub vendor_profile: String,
+    pub connection_request_url: String,
+    pub connection_request_user: String,
+    pub connection_request_pass: String,
+    pub ip_address: String,
+    pub last_inform: String,
+    pub inform_events: String,
+    pub tags: Vec<String>,
+    pub rx_power: Option<f64>,
+    pub tx_power: Option<f64>,
+    pub temperature: Option<f64>,
+    pub pon_mode: String,
+    pub wlan_ssid: String,
+    pub wlan_password: String,
+    pub pppoe_username: String,
+    pub pppoe_ip: String,
+    pub wan_mac: String,
+    pub vlan_id: String,
+    pub active_devices: i64,
+    pub uptime_seconds: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParamRecord {
+    pub path: String,
+    pub value: String,
+    pub param_type: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskRecord {
+    pub id: String,
+    pub device_id: String,
+    pub task_type: String,
+    pub payload: String,
+    pub status: String,
+    pub result: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FaultRecord {
+    pub id: String,
+    pub device_id: String,
+    pub channel: String,
+    pub code: String,
+    pub message: String,
+    pub detail: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PresetRecord {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub channel: String,
+    pub weight: i64,
+    pub precondition: String,
+    pub events: serde_json::Value,
+    pub configurations: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScriptRecord {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub script: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AcsFileRecord {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub file_type: String,
+    pub oui: String,
+    pub product_class: String,
+    pub version: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DashboardStats {
+    pub total_devices: i64,
+    pub online_devices: i64,
+    pub offline_devices: i64,
+    pub high_rx_devices: i64,
+    pub total_faults: i64,
+    pub pending_tasks: i64,
+    pub rx_excellent: i64,
+    pub rx_good: i64,
+    pub rx_warning: i64,
+    pub rx_critical: i64,
+    pub rx_unknown: i64,
+    pub rx_thresholds: RxThresholds,
+    pub vendors: Vec<VendorStat>,
+    pub critical_devices: Vec<DeviceRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VendorStat {
+    pub name: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DeviceListQuery {
+    pub q: Option<String>,
+    pub status: Option<String>,
+    pub vendor: Option<String>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
+    pub page: Option<u32>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Paged<T> {
+    pub items: Vec<T>,
+    pub total: i64,
+    pub page: u32,
+    pub limit: u32,
+    pub total_pages: u32,
+}
+
+impl<T> Paged<T> {
+    fn new(items: Vec<T>, total: i64, requested_page: u32, limit: u32) -> Self {
+        let total_pages = if total <= 0 {
+            0
+        } else {
+            ((total as u64 + limit as u64 - 1) / limit as u64) as u32
+        };
+        let page = if total_pages == 0 {
+            1
+        } else {
+            requested_page.max(1).min(total_pages)
+        };
+        Self {
+            items,
+            total,
+            page,
+            limit,
+            total_pages,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceListPage {
+    #[serde(flatten)]
+    pub page: Paged<DeviceRecord>,
+    pub counts: HashMap<String, i64>,
+    pub thresholds: RxThresholds,
+}
+
+fn map_device_row(r: &rusqlite::Row) -> rusqlite::Result<DeviceRecord> {
+    let tags_str: String = r.get(16)?;
+    let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+    Ok(DeviceRecord {
+        id: r.get(0)?,
+        oui: r.get(1)?,
+        manufacturer: r.get(2)?,
+        product_class: r.get(3)?,
+        model_name: r.get(4)?,
+        serial_number: r.get(5)?,
+        software_version: r.get(6)?,
+        hardware_version: r.get(7)?,
+        data_model: r.get(8)?,
+        vendor_profile: r.get(9)?,
+        connection_request_url: r.get(10)?,
+        connection_request_user: r.get(11)?,
+        connection_request_pass: r.get(12)?,
+        ip_address: r.get(13)?,
+        last_inform: r.get(14)?,
+        inform_events: r.get(15)?,
+        tags,
+        rx_power: r.get(17)?,
+        tx_power: r.get(18)?,
+        temperature: r.get(19)?,
+        pon_mode: r.get(20)?,
+        wlan_ssid: r.get(21)?,
+        wlan_password: r.get(22)?,
+        pppoe_username: r.get(23)?,
+        pppoe_ip: r.get(24)?,
+        wan_mac: r.get(25)?,
+        vlan_id: r.get(26)?,
+        active_devices: r.get(27)?,
+        uptime_seconds: r.get(28)?,
+    })
+}
+
+fn device_filter_counts(conn: &Connection, thresholds: RxThresholds) -> Result<HashMap<String, i64>> {
+    let (total, online, offline, crit): (i64, i64, i64, i64) = conn.query_row(
+        &format!(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(CASE WHEN {ONLINE_WINDOW_SQL} THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN last_inform = '' OR julianday(last_inform) IS NULL \
+                        OR julianday(last_inform) < julianday('now','-10 minutes') THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN rx_power IS NOT NULL AND rx_power <= ?1 THEN 1 ELSE 0 END), 0)
+             FROM devices"
+        ),
+        params![thresholds.alarm],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+
+    let mut counts = HashMap::new();
+    counts.insert("all".to_string(), total);
+    counts.insert("online".to_string(), online);
+    counts.insert("offline".to_string(), offline);
+    counts.insert("crit".to_string(), crit);
+
+    for key in ["zte", "ciot", "huawei", "zicg", "nokia", "fiberhome"] {
+        let pat = format!("%{key}%");
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM devices \
+             WHERE lower(manufacturer) LIKE ?1 OR lower(vendor_profile) LIKE ?1",
+            params![pat],
+            |r| r.get(0),
+        )?;
+        counts.insert(key.to_string(), count);
+    }
+    Ok(counts)
+}
+
+impl Db {
+    pub fn open(path: &str) -> Result<Self> {
+        let conn = open_connection(path)?;
+        conn.execute_batch(INIT_SQL)?;
+        let max = std::env::var("DB_POOL_SIZE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n >= 1)
+            .unwrap_or(6);
+        Ok(Self {
+            inner: Arc::new(PoolInner {
+                path: path.to_string(),
+                idle: Mutex::new(vec![conn]),
+                available: Condvar::new(),
+                total: AtomicUsize::new(1),
+                max,
+            }),
+        })
+    }
+
+    fn conn(&self) -> PooledConn {
+        loop {
+            let mut idle = self.inner.idle.lock().expect("sqlite pool mutex");
+            if let Some(conn) = idle.pop() {
+                return PooledConn {
+                    pool: self.inner.clone(),
+                    conn: Some(conn),
+                };
+            }
+            if self.inner.total.load(Ordering::SeqCst) < self.inner.max {
+                self.inner.total.fetch_add(1, Ordering::SeqCst);
+                drop(idle);
+                match open_connection(&self.inner.path) {
+                    Ok(conn) => {
+                        return PooledConn {
+                            pool: self.inner.clone(),
+                            conn: Some(conn),
+                        };
+                    }
+                    Err(err) => {
+                        self.inner.total.fetch_sub(1, Ordering::SeqCst);
+                        panic!("failed to open sqlite connection: {err}");
+                    }
+                }
+            }
+            let _guard = self.inner.available.wait(idle).expect("sqlite pool wait");
+        }
+    }
+
+    pub fn upsert_device_inform(
+        &self,
+        dev: &DeviceRecord,
+        param_map: &HashMap<String, (String, String)>,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let now = if dev.last_inform.is_empty() {
+            now_rfc3339()
+        } else {
+            dev.last_inform.clone()
+        };
+        let tags_json = serde_json::to_string(&dev.tags).unwrap_or_else(|_| "[]".to_string());
+
+        tx.execute(
+            r#"INSERT INTO devices (
+                id, oui, manufacturer, product_class, model_name, serial_number,
+                software_version, hardware_version, data_model, vendor_profile,
+                connection_request_url, connection_request_user, connection_request_pass,
+                ip_address, last_inform, inform_events, tags,
+                rx_power, tx_power, temperature, pon_mode, wlan_ssid, wlan_password,
+                pppoe_username, pppoe_ip, wan_mac, vlan_id, active_devices, uptime_seconds, updated_at
+            ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6,
+                ?7, ?8, ?9, ?10,
+                ?11, ?12, ?13,
+                ?14, ?15, ?16, ?17,
+                ?18, ?19, ?20, ?21, ?22, ?23,
+                ?24, ?25, ?26, ?27, ?28, ?29, ?30
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                oui = COALESCE(NULLIF(excluded.oui, ''), devices.oui),
+                manufacturer = COALESCE(NULLIF(excluded.manufacturer, ''), devices.manufacturer),
+                product_class = COALESCE(NULLIF(excluded.product_class, ''), devices.product_class),
+                model_name = COALESCE(NULLIF(excluded.model_name, ''), devices.model_name),
+                software_version = COALESCE(NULLIF(excluded.software_version, ''), devices.software_version),
+                hardware_version = COALESCE(NULLIF(excluded.hardware_version, ''), devices.hardware_version),
+                data_model = excluded.data_model,
+                vendor_profile = excluded.vendor_profile,
+                connection_request_url = COALESCE(NULLIF(excluded.connection_request_url, ''), devices.connection_request_url),
+                connection_request_user = COALESCE(NULLIF(excluded.connection_request_user, ''), devices.connection_request_user),
+                connection_request_pass = COALESCE(NULLIF(excluded.connection_request_pass, ''), devices.connection_request_pass),
+                ip_address = COALESCE(NULLIF(excluded.ip_address, ''), devices.ip_address),
+                last_inform = excluded.last_inform,
+                inform_events = excluded.inform_events,
+                rx_power = COALESCE(excluded.rx_power, devices.rx_power),
+                tx_power = COALESCE(excluded.tx_power, devices.tx_power),
+                temperature = COALESCE(excluded.temperature, devices.temperature),
+                pon_mode = COALESCE(NULLIF(excluded.pon_mode, ''), devices.pon_mode),
+                wlan_ssid = COALESCE(NULLIF(excluded.wlan_ssid, ''), devices.wlan_ssid),
+                wlan_password = COALESCE(NULLIF(excluded.wlan_password, ''), devices.wlan_password),
+                pppoe_username = COALESCE(NULLIF(excluded.pppoe_username, ''), devices.pppoe_username),
+                pppoe_ip = COALESCE(NULLIF(excluded.pppoe_ip, ''), devices.pppoe_ip),
+                wan_mac = COALESCE(NULLIF(excluded.wan_mac, ''), devices.wan_mac),
+                vlan_id = COALESCE(NULLIF(excluded.vlan_id, ''), devices.vlan_id),
+                active_devices = CASE WHEN excluded.active_devices > 0 THEN excluded.active_devices ELSE devices.active_devices END,
+                uptime_seconds = CASE WHEN excluded.uptime_seconds > 0 THEN excluded.uptime_seconds ELSE devices.uptime_seconds END,
+                updated_at = excluded.updated_at"#,
+            params![
+                dev.id, dev.oui, dev.manufacturer, dev.product_class, dev.model_name, dev.serial_number,
+                dev.software_version, dev.hardware_version, dev.data_model, dev.vendor_profile,
+                dev.connection_request_url, dev.connection_request_user, dev.connection_request_pass,
+                dev.ip_address, now, dev.inform_events, tags_json,
+                dev.rx_power, dev.tx_power, dev.temperature, dev.pon_mode, dev.wlan_ssid, dev.wlan_password,
+                dev.pppoe_username, dev.pppoe_ip, dev.wan_mac, dev.vlan_id, dev.active_devices, dev.uptime_seconds, now_rfc3339()
+            ],
+        )?;
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO device_parameters (device_id, path, value, param_type, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(device_id, path) DO UPDATE SET
+                   value = excluded.value,
+                   param_type = excluded.param_type,
+                   updated_at = excluded.updated_at",
+            )?;
+            let upd = now_rfc3339();
+            for (path, (val, ptype)) in param_map {
+                stmt.execute(params![dev.id, path, val, ptype, upd])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn get_device_params_map(&self, device_id: &str) -> Result<HashMap<String, String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT path, value FROM device_parameters WHERE device_id = ?1")?;
+        let mut map = HashMap::new();
+        let rows = stmt.query_map(params![device_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (k, v) = row?;
+            map.insert(k, v);
+        }
+        Ok(map)
+    }
+
+    pub fn get_device_params_list(&self, device_id: &str) -> Result<Vec<ParamRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT path, value, param_type, updated_at FROM device_parameters WHERE device_id = ?1 ORDER BY path ASC",
+        )?;
+        let rows = stmt.query_map(params![device_id], |r| {
+            Ok(ParamRecord {
+                path: r.get(0)?,
+                value: r.get(1)?,
+                param_type: r.get(2)?,
+                updated_at: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_device_params_page(
+        &self,
+        device_id: &str,
+        search: Option<&str>,
+        page: Option<u32>,
+        limit: Option<u32>,
+    ) -> Result<Paged<ParamRecord>> {
+        let conn = self.conn();
+        let limit = limit.unwrap_or(100).clamp(1, 500);
+        let requested_page = page.unwrap_or(1).max(1);
+        let q = search.unwrap_or("").trim().to_lowercase();
+        let where_sql = if q.is_empty() {
+            "device_id = ?1"
+        } else {
+            "device_id = ?1 AND (lower(path) LIKE ?2 OR lower(value) LIKE ?2)"
+        };
+        let count_sql = format!("SELECT COUNT(*) FROM device_parameters WHERE {where_sql}");
+        let total: i64 = if q.is_empty() {
+            conn.query_row(&count_sql, params![device_id], |r| r.get(0))?
+        } else {
+            conn.query_row(&count_sql, params![device_id, format!("%{q}%")], |r| r.get(0))?
+        };
+        let total_pages = if total <= 0 {
+            0
+        } else {
+            ((total as u64 + limit as u64 - 1) / limit as u64) as u32
+        };
+        let page = if total_pages == 0 {
+            1
+        } else {
+            requested_page.min(total_pages)
+        };
+        let offset = ((page - 1) as i64) * limit as i64;
+        let map_row = |r: &rusqlite::Row| -> rusqlite::Result<ParamRecord> {
+            Ok(ParamRecord {
+                path: r.get(0)?,
+                value: r.get(1)?,
+                param_type: r.get(2)?,
+                updated_at: r.get(3)?,
+            })
+        };
+        let mut items = Vec::new();
+        if q.is_empty() {
+            let sql = "SELECT path, value, param_type, updated_at FROM device_parameters \
+                       WHERE device_id = ?1 ORDER BY path ASC LIMIT ?2 OFFSET ?3";
+            let mut stmt = conn.prepare(sql)?;
+            let rows = stmt.query_map(params![device_id, limit as i64, offset], map_row)?;
+            for row in rows {
+                items.push(row?);
+            }
+        } else {
+            let sql = "SELECT path, value, param_type, updated_at FROM device_parameters \
+                       WHERE device_id = ?1 AND (lower(path) LIKE ?2 OR lower(value) LIKE ?2) \
+                       ORDER BY path ASC LIMIT ?3 OFFSET ?4";
+            let mut stmt = conn.prepare(sql)?;
+            let pat = format!("%{q}%");
+            let rows = stmt.query_map(params![device_id, pat, limit as i64, offset], map_row)?;
+            for row in rows {
+                items.push(row?);
+            }
+        }
+        Ok(Paged::new(items, total, page, limit))
+    }
+
+    pub fn list_devices(&self, search: Option<&str>) -> Result<Vec<DeviceRecord>> {
+        let conn = self.conn();
+        let q = search.unwrap_or("").trim().to_lowercase();
+        let mut out = Vec::new();
+        if q.is_empty() {
+            let sql = format!(
+                "SELECT {DEVICE_COLUMNS} FROM devices \
+                 ORDER BY lower(CASE WHEN pppoe_username != '' THEN pppoe_username ELSE serial_number END) ASC, id ASC"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map([], map_device_row)?;
+            for r in rows {
+                out.push(r?);
+            }
+        } else {
+            let sql = format!(
+                "SELECT {DEVICE_COLUMNS} FROM devices \
+                 WHERE lower(id) LIKE ?1 OR lower(serial_number) LIKE ?1 OR lower(model_name) LIKE ?1 \
+                    OR lower(manufacturer) LIKE ?1 OR lower(pppoe_username) LIKE ?1 OR lower(wlan_ssid) LIKE ?1 \
+                    OR lower(pppoe_ip) LIKE ?1 OR lower(vendor_profile) LIKE ?1 \
+                 ORDER BY lower(CASE WHEN pppoe_username != '' THEN pppoe_username ELSE serial_number END) ASC, id ASC"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let pat = format!("%{q}%");
+            let rows = stmt.query_map(params![pat], map_device_row)?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_devices_page(&self, query: &DeviceListQuery) -> Result<DeviceListPage> {
+        let conn = self.conn();
+        let search = query.q.as_deref().unwrap_or("").trim().to_lowercase();
+        let status = query.status.as_deref().unwrap_or("").trim().to_lowercase();
+        let vendor = query.vendor.as_deref().unwrap_or("").trim().to_lowercase();
+        let limit = query.limit.unwrap_or(25).clamp(1, 200);
+        let requested_page = query.page.unwrap_or(1).max(1);
+        let thresholds = rx_thresholds_from_conn(&conn)?;
+
+        let mut clauses: Vec<String> = Vec::new();
+        let mut values: Vec<SqlValue> = Vec::new();
+
+        if !search.is_empty() {
+            let pat = format!("%{search}%");
+            let columns = [
+                "id",
+                "serial_number",
+                "model_name",
+                "manufacturer",
+                "pppoe_username",
+                "wlan_ssid",
+                "pppoe_ip",
+                "ip_address",
+                "vendor_profile",
+            ];
+            let mut parts = Vec::with_capacity(columns.len());
+            for col in columns {
+                values.push(SqlValue::Text(pat.clone()));
+                parts.push(format!("lower({col}) LIKE ?"));
+            }
+            clauses.push(format!("({})", parts.join(" OR ")));
+        }
+
+        match status.as_str() {
+            "online" => clauses.push(format!("({ONLINE_WINDOW_SQL})")),
+            "offline" => clauses.push(format!(
+                "(last_inform = '' OR julianday(last_inform) IS NULL OR julianday(last_inform) < julianday('now','-10 minutes'))"
+            )),
+            "crit" | "critical" => {
+                clauses.push("(rx_power IS NOT NULL AND rx_power <= ?)".to_string());
+                values.push(SqlValue::Real(thresholds.alarm));
+            }
+            _ => {}
+        }
+
+        if !vendor.is_empty() {
+            let pat = format!("%{vendor}%");
+            clauses.push("(lower(manufacturer) LIKE ? OR lower(vendor_profile) LIKE ?)".to_string());
+            values.push(SqlValue::Text(pat.clone()));
+            values.push(SqlValue::Text(pat));
+        }
+
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
+
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM devices{where_sql}"),
+            params_from_iter(values.clone()),
+            |r| r.get(0),
+        )?;
+        let total_pages = if total <= 0 {
+            0
+        } else {
+            ((total as u64 + limit as u64 - 1) / limit as u64) as u32
+        };
+        let page = if total_pages == 0 {
+            1
+        } else {
+            requested_page.min(total_pages)
+        };
+
+        let sort = query.sort.as_deref().unwrap_or("pppoe_asc");
+        let order_dir = if query
+            .order
+            .as_deref()
+            .map(|v| v.eq_ignore_ascii_case("desc"))
+            .unwrap_or(false)
+        {
+            "DESC"
+        } else {
+            "ASC"
+        };
+        let pppoe_order = "lower(CASE WHEN pppoe_username != '' THEN pppoe_username ELSE serial_number END)";
+        let order_sql = match sort {
+            "serial_asc" | "serial" => {
+                format!("lower(serial_number) {order_dir}, lower(id) ASC")
+            }
+            "online_first" | "online" => format!(
+                "CASE WHEN {ONLINE_WINDOW_SQL} THEN 0 ELSE 1 END ASC, {pppoe_order} ASC, id ASC"
+            ),
+            "rx_worst" | "rx" => {
+                "CASE WHEN rx_power IS NULL THEN 1 ELSE 0 END ASC, rx_power ASC, id ASC".to_string()
+            }
+            "inform_desc" | "inform" => {
+                "CASE WHEN julianday(last_inform) IS NULL THEN 1 ELSE 0 END ASC, julianday(last_inform) DESC, id ASC"
+                    .to_string()
+            }
+            _ => format!("{pppoe_order} ASC, id ASC"),
+        };
+
+        let offset = ((page - 1) as i64) * limit as i64;
+        let mut item_values = values;
+        item_values.push(SqlValue::Integer(limit as i64));
+        item_values.push(SqlValue::Integer(offset));
+        let sql = format!(
+            "SELECT {DEVICE_COLUMNS} FROM devices{where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(item_values), map_device_row)?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+
+        let counts = device_filter_counts(&conn, thresholds)?;
+        Ok(DeviceListPage {
+            page: Paged::new(items, total, page, limit),
+            counts,
+            thresholds,
+        })
+    }
+
+    pub fn get_device(&self, id: &str) -> Result<Option<DeviceRecord>> {
+        let conn = self.conn();
+        let sql = format!("SELECT {DEVICE_COLUMNS} FROM devices WHERE id = ?1");
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query_map(params![id], map_device_row)?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn delete_device_params_prefix(&self, device_id: &str, prefix: &str) -> Result<usize> {
+        let conn = self.conn();
+        let deleted = conn.execute(
+            "DELETE FROM device_parameters
+             WHERE device_id = ?1 AND substr(path, 1, length(?2)) = ?2",
+            params![device_id, prefix],
+        )?;
+        Ok(deleted)
+    }
+
+    pub fn update_device_cr_creds(&self, device_id: &str, user: &str, pass: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE devices SET connection_request_user = ?1, connection_request_pass = ?2 WHERE id = ?3",
+            params![user, pass, device_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn enqueue_task(&self, device_id: &str, task_type: &str, payload: &serde_json::Value) -> Result<String> {
+        let conn = self.conn();
+        let tid = uuid::Uuid::new_v4().to_string();
+        let now = now_rfc3339();
+        conn.execute(
+            "INSERT INTO tasks (id, device_id, task_type, payload, status, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?5)",
+            params![tid, device_id, task_type, payload.to_string(), now],
+        )?;
+        Ok(tid)
+    }
+
+    pub fn pop_next_pending_task(&self, device_id: &str) -> Result<Option<TaskRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, device_id, task_type, payload, status, result, created_at
+             FROM tasks WHERE device_id = ?1 AND status = 'pending'
+             ORDER BY created_at ASC LIMIT 1",
+        )?;
+        let task = stmt
+            .query_row(params![device_id], |r| {
+                Ok(TaskRecord {
+                    id: r.get(0)?,
+                    device_id: r.get(1)?,
+                    task_type: r.get(2)?,
+                    payload: r.get(3)?,
+                    status: r.get(4)?,
+                    result: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            })
+            .ok();
+        if let Some(ref t) = task {
+            conn.execute(
+                "UPDATE tasks SET status = 'running', updated_at = ?1 WHERE id = ?2",
+                params![now_rfc3339(), t.id],
+            )?;
+        }
+        Ok(task)
+    }
+
+    pub fn finish_task(&self, task_id: &str, status: &str, result: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE tasks SET status = ?1, result = ?2, updated_at = ?3 WHERE id = ?4",
+            params![status, result, now_rfc3339(), task_id],
+        )?;
+        // Auto-prune riwayat task selesai di luar 500 terbaru agar DB SQLite selalu ramping & cepat
+        let _ = conn.execute(
+            "DELETE FROM tasks WHERE status IN ('done','failed') AND id NOT IN (
+                SELECT id FROM tasks WHERE status IN ('done','failed') ORDER BY updated_at DESC LIMIT 500
+            )",
+            [],
+        );
+        Ok(())
+    }
+
+    pub fn list_tasks(&self, device_id: Option<&str>) -> Result<Vec<TaskRecord>> {
+        let conn = self.conn();
+        let mut out = Vec::new();
+        if let Some(did) = device_id {
+            let mut stmt = conn.prepare(
+                "SELECT id, device_id, task_type, payload, status, result, created_at
+                 FROM tasks WHERE device_id = ?1 ORDER BY created_at DESC LIMIT 100",
+            )?;
+            let rows = stmt.query_map(params![did], |r| {
+                Ok(TaskRecord {
+                    id: r.get(0)?,
+                    device_id: r.get(1)?,
+                    task_type: r.get(2)?,
+                    payload: r.get(3)?,
+                    status: r.get(4)?,
+                    result: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            })?;
+            for r in rows {
+                out.push(r?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, device_id, task_type, payload, status, result, created_at
+                 FROM tasks ORDER BY created_at DESC LIMIT 200",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(TaskRecord {
+                    id: r.get(0)?,
+                    device_id: r.get(1)?,
+                    task_type: r.get(2)?,
+                    payload: r.get(3)?,
+                    status: r.get(4)?,
+                    result: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            })?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_tasks_page(
+        &self,
+        device_id: Option<&str>,
+        page: Option<u32>,
+        limit: Option<u32>,
+    ) -> Result<Paged<TaskRecord>> {
+        let conn = self.conn();
+        let limit = limit.unwrap_or(25).clamp(1, 200);
+        let requested_page = page.unwrap_or(1).max(1);
+        let total: i64 = if let Some(did) = device_id {
+            conn.query_row(
+                "SELECT COUNT(*) FROM tasks WHERE device_id = ?1",
+                params![did],
+                |r| r.get(0),
+            )?
+        } else {
+            conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?
+        };
+        let total_pages = if total <= 0 {
+            0
+        } else {
+            ((total as u64 + limit as u64 - 1) / limit as u64) as u32
+        };
+        let page = if total_pages == 0 {
+            1
+        } else {
+            requested_page.min(total_pages)
+        };
+        let offset = ((page - 1) as i64) * limit as i64;
+        let map_row = |r: &rusqlite::Row| -> rusqlite::Result<TaskRecord> {
+            Ok(TaskRecord {
+                id: r.get(0)?,
+                device_id: r.get(1)?,
+                task_type: r.get(2)?,
+                payload: r.get(3)?,
+                status: r.get(4)?,
+                result: r.get(5)?,
+                created_at: r.get(6)?,
+            })
+        };
+        let mut items = Vec::new();
+        if let Some(did) = device_id {
+            let mut stmt = conn.prepare(
+                "SELECT id, device_id, task_type, payload, status, result, created_at
+                 FROM tasks WHERE device_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
+            )?;
+            let rows = stmt.query_map(params![did, limit as i64, offset], map_row)?;
+            for row in rows {
+                items.push(row?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, device_id, task_type, payload, status, result, created_at
+                 FROM tasks ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2",
+            )?;
+            let rows = stmt.query_map(params![limit as i64, offset], map_row)?;
+            for row in rows {
+                items.push(row?);
+            }
+        }
+        Ok(Paged::new(items, total, page, limit))
+    }
+
+    pub fn record_fault(&self, device_id: &str, channel: &str, code: &str, message: &str, detail: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO faults (id, device_id, channel, code, message, detail, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![uuid::Uuid::new_v4().to_string(), device_id, channel, code, message, detail, now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_faults(&self) -> Result<Vec<FaultRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, device_id, channel, code, message, detail, created_at FROM faults ORDER BY created_at DESC LIMIT 200",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(FaultRecord {
+                id: r.get(0)?,
+                device_id: r.get(1)?,
+                channel: r.get(2)?,
+                code: r.get(3)?,
+                message: r.get(4)?,
+                detail: r.get(5)?,
+                created_at: r.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_faults_page(&self, page: Option<u32>, limit: Option<u32>) -> Result<Paged<FaultRecord>> {
+        let conn = self.conn();
+        let limit = limit.unwrap_or(25).clamp(1, 200);
+        let requested_page = page.unwrap_or(1).max(1);
+        let total: i64 = conn.query_row("SELECT COUNT(*) FROM faults", [], |r| r.get(0))?;
+        let total_pages = if total <= 0 {
+            0
+        } else {
+            ((total as u64 + limit as u64 - 1) / limit as u64) as u32
+        };
+        let page = if total_pages == 0 {
+            1
+        } else {
+            requested_page.min(total_pages)
+        };
+        let offset = ((page - 1) as i64) * limit as i64;
+        let mut stmt = conn.prepare(
+            "SELECT id, device_id, channel, code, message, detail, created_at
+             FROM faults ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(params![limit as i64, offset], |r| {
+            Ok(FaultRecord {
+                id: r.get(0)?,
+                device_id: r.get(1)?,
+                channel: r.get(2)?,
+                code: r.get(3)?,
+                message: r.get(4)?,
+                detail: r.get(5)?,
+                created_at: r.get(6)?,
+            })
+        })?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(Paged::new(items, total, page, limit))
+    }
+
+    pub fn clear_faults(&self) -> Result<usize> {
+        let conn = self.conn();
+        let n = conn.execute("DELETE FROM faults", [])?;
+        Ok(n)
+    }
+
+    pub fn delete_device(&self, id: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM devices WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn delete_devices_bulk(&self, ids: &[String]) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut deleted = 0usize;
+        for id in ids {
+            deleted += tx.execute("DELETE FROM devices WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    pub fn update_device_tags(&self, device_id: &str, tags: &[String]) -> Result<()> {
+        let conn = self.conn();
+        let json = serde_json::to_string(tags).unwrap_or_else(|_| "[]".to_string());
+        conn.execute(
+            "UPDATE devices SET tags = ?1, updated_at = ?2 WHERE id = ?3",
+            params![json, now_rfc3339(), device_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_task(&self, id: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn delete_fault(&self, id: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM faults WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // --- GenieACS Core Objects: Presets, Provisions, Virtual Parameters, Files ---
+
+    pub fn list_presets(&self) -> Result<Vec<PresetRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, channel, weight, precondition, events, configurations FROM presets ORDER BY weight DESC, id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let ev_s: String = r.get(4)?;
+            let cfg_s: String = r.get(5)?;
+            Ok(PresetRecord {
+                id: r.get(0)?,
+                channel: r.get(1)?,
+                weight: r.get(2)?,
+                precondition: r.get(3)?,
+                events: serde_json::from_str(&ev_s).unwrap_or_else(|_| serde_json::json!({})),
+                configurations: serde_json::from_str(&cfg_s).unwrap_or_else(|_| serde_json::json!([])),
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_preset(&self, p: &PresetRecord) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO presets (id, channel, weight, precondition, events, configurations, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+               channel=excluded.channel, weight=excluded.weight, precondition=excluded.precondition,
+               events=excluded.events, configurations=excluded.configurations, updated_at=excluded.updated_at",
+            params![
+                p.id,
+                p.channel,
+                p.weight,
+                p.precondition,
+                p.events.to_string(),
+                p.configurations.to_string(),
+                now_rfc3339()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_preset(&self, id: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM presets WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn list_provisions(&self) -> Result<Vec<ScriptRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, script FROM provisions ORDER BY id ASC")?;
+        let rows = stmt.query_map([], |r| Ok(ScriptRecord { id: r.get(0)?, script: r.get(1)? }))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_provision(&self, id: &str, script: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO provisions (id, script, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET script=excluded.script, updated_at=excluded.updated_at",
+            params![id, script, now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_provision(&self, id: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM provisions WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn list_virtual_parameters(&self) -> Result<Vec<ScriptRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, script FROM virtual_parameters ORDER BY id ASC")?;
+        let rows = stmt.query_map([], |r| Ok(ScriptRecord { id: r.get(0)?, script: r.get(1)? }))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_virtual_parameter(&self, id: &str, script: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO virtual_parameters (id, script, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET script=excluded.script, updated_at=excluded.updated_at",
+            params![id, script, now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_virtual_parameter(&self, id: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM virtual_parameters WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn list_acs_files(&self) -> Result<Vec<AcsFileRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, file_type, oui, product_class, version, size FROM acs_files ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(AcsFileRecord {
+                id: r.get(0)?,
+                file_type: r.get(1)?,
+                oui: r.get(2)?,
+                product_class: r.get(3)?,
+                version: r.get(4)?,
+                size: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_acs_file(&self, f: &AcsFileRecord) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO acs_files (id, file_type, oui, product_class, version, size, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+               file_type=excluded.file_type, oui=excluded.oui, product_class=excluded.product_class,
+               version=excluded.version, size=excluded.size, updated_at=excluded.updated_at",
+            params![f.id, f.file_type, f.oui, f.product_class, f.version, f.size, now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_acs_file(&self, id: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM acs_files WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn get_all_settings(&self) -> Result<HashMap<String, String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        let mut map = HashMap::new();
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for r in rows {
+            let (k, v) = r?;
+            map.insert(k, v);
+        }
+        Ok(map)
+    }
+
+    pub fn save_settings(&self, items: &HashMap<String, String>) -> Result<()> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )?;
+        for (k, v) in items {
+            stmt.execute(params![k, v])?;
+        }
+        Ok(())
+    }
+
+    pub fn get_rx_thresholds(&self) -> Result<RxThresholds> {
+        let conn = self.conn();
+        rx_thresholds_from_conn(&conn)
+    }
+
+    pub fn stats(&self) -> Result<DashboardStats> {
+        let conn = self.conn();
+        let thresholds = rx_thresholds_from_conn(&conn)?;
+        let (total_devices, online_devices, high_rx_devices): (i64, i64, i64) = conn.query_row(
+            &format!(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(CASE WHEN {ONLINE_WINDOW_SQL} THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN rx_power IS NOT NULL AND rx_power <= ?1 THEN 1 ELSE 0 END), 0)
+                 FROM devices"
+            ),
+            params![thresholds.alarm],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+
+        let (rx_unknown, rx_excellent, rx_good, rx_warning, rx_critical): (i64, i64, i64, i64, i64) =
+            conn.query_row(
+                "SELECT
+                    COALESCE(SUM(CASE WHEN rx_power IS NULL THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN rx_power > ?1 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN rx_power <= ?1 AND rx_power > ?2 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN rx_power <= ?2 AND rx_power > ?3 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN rx_power <= ?3 THEN 1 ELSE 0 END), 0)
+                 FROM devices",
+                params![thresholds.optimal, thresholds.good, thresholds.alarm],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
+
+        let mut vendor_map: HashMap<String, i64> = HashMap::new();
+        {
+            let mut stmt = conn.prepare("SELECT manufacturer, vendor_profile FROM devices")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (manufacturer, vendor_profile) = row?;
+                let raw = if !manufacturer.trim().is_empty() {
+                    manufacturer
+                } else if !vendor_profile.trim().is_empty() {
+                    vendor_profile
+                } else {
+                    "Other".to_string()
+                };
+                let name = raw
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("Other")
+                    .to_uppercase();
+                *vendor_map.entry(name).or_insert(0) += 1;
+            }
+        }
+        let mut vendors: Vec<VendorStat> = vendor_map
+            .into_iter()
+            .map(|(name, count)| VendorStat { name, count })
+            .collect();
+        vendors.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        vendors.truncate(6);
+
+        let mut critical_devices = Vec::new();
+        {
+            let sql = format!(
+                "SELECT {DEVICE_COLUMNS} FROM devices \
+                 WHERE rx_power IS NOT NULL AND rx_power <= ?1 ORDER BY rx_power ASC, id ASC LIMIT 8"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params![thresholds.alarm], map_device_row)?;
+            for row in rows {
+                critical_devices.push(row?);
+            }
+        }
+
+        let total_faults: i64 = conn.query_row("SELECT COUNT(*) FROM faults", [], |r| r.get(0))?;
+        let pending_tasks: i64 =
+            conn.query_row("SELECT COUNT(*) FROM tasks WHERE status = 'pending'", [], |r| r.get(0))?;
+
+        Ok(DashboardStats {
+            total_devices,
+            online_devices,
+            offline_devices: (total_devices - online_devices).max(0),
+            high_rx_devices,
+            total_faults,
+            pending_tasks,
+            rx_excellent,
+            rx_good,
+            rx_warning,
+            rx_critical,
+            rx_unknown,
+            rx_thresholds: thresholds,
+            vendors,
+            critical_devices,
+        })
+    }
+}

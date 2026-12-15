@@ -1,0 +1,228 @@
+<div align="center">
+
+<img src="dist/logo-rust-acs.svg" alt="Rust-ACS Logo" width="110" />
+
+# ⚡ Rust-ACS (`rust-acs`)
+
+**Server ACS TR-069 / CWMP 100% Pure Rust — Pengganti GenieACS Super Ringan untuk ISP & RT/RW Net Indonesia**
+
+[![Rust](https://img.shields.io/badge/Language-Pure%20Rust-orange?style=flat-square)](#)
+[![Binary Size](https://img.shields.io/badge/Binary-~9%20MB-00f5b8?style=flat-square)](#)
+[![RAM Usage](https://img.shields.io/badge/RAM-~32%20MB%20(830%20ONT)-38bdf8?style=flat-square)](#)
+[![Arch](https://img.shields.io/badge/Target-Armbian%20ARM64%20%7C%20Linux%20x86__64-6366f1?style=flat-square)](#)
+[![NBI](https://img.shields.io/badge/GenieACS%20NBI-Port%207557%20Compatible-10b981?style=flat-square)](#)
+
+</div>
+
+---
+
+## 📖 Tentang Aplikasi
+
+**Rust-ACS** adalah aplikasi **Auto Configuration Server (ACS)** berbasis protokol **TR-069 / CWMP** yang dibangun **100% dari nol menggunakan bahasa Rust** — tanpa Node.js, tanpa Python, dan tanpa MongoDB.
+
+Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT Indonesia) dikemas dalam **1 file binary tunggal (~9 MB)** + **1 file database SQLite (WAL mode)**.
+
+| Aspek | Stack Lama (GenieACS + MongoDB + Python) | **Rust-ACS (Pure Rust)** |
+| :--- | :--- | :--- |
+| **Pemakaian RAM (830 ONT)** | ~1.300 MB | **~32 MB** |
+| **Jumlah Service** | 5–6 service terpisah | **1 binary tunggal (`systemd`)** |
+| **Database** | MongoDB | **SQLite WAL + connection pool + index** |
+| **Instalasi** | Node.js, npm, MongoDB, Python, pip | **Copy 1 file binary & jalankan** |
+| **Kompatibilitas NBI** | Port `7557` | **Kompatibel Port `7557` (+ Basic Auth opsional)** |
+
+---
+
+## 📸 Preview Tampilan
+
+Tampilan **sidebar + topbar**, mode **Dark / Light (aksen coffee)**, responsif mobile, URL persistent, dan *live auto-refresh* 15 detik.
+
+### 1. Dashboard — Ringkasan Jaringan & Sebaran Redaman Optik
+Menampilkan total perangkat, online/offline, redaman kritis, antrean task, distribusi vendor, serta sebaran kualitas sinyal RX (Optimal / Baik / Waspada / Kritis) dengan ambang yang bisa diatur di Pengaturan.
+
+![Dashboard](docs/screenshots/01-dashboard-masked.png)
+
+### 2. Perangkat ONT — Tabel/Kartu, Filter, Pencarian, Pagination & Tag
+Daftar perangkat dengan pagination server-side (25/50/100 per halaman), filter status/vendor, pencarian, tombol Detail, Summon, Tambah Tag, dan Hapus massal.
+
+![Perangkat ONT](docs/screenshots/02-devices-masked.png)
+
+### 3. Detail Perangkat — 8 Tab Live CRUD
+Tab: **Summary, WAN, WLAN, LAN, User, Diagnostik, Semua parameter, Tasks**. Tab `Summary` menampilkan identitas ONT, RX/TX optik, suhu, client WiFi per band (2.4 GHz / 5 GHz), uptime/PON mode, PPPoE, VLAN, tags, dan link Web GUI modem.
+
+![Detail Summary](docs/screenshots/03-detail-summary-masked.png)
+
+### 4. WAN & Port Forwarding — Tambah / Edit / Hapus
+Tabel WAN lengkap dengan edit inline, hapus slot WAN, **Tambah WAN**, serta section **Port Forwarding** dengan tombol tambah, edit, dan hapus aturan.
+
+![Detail WAN & Port Forwarding](docs/screenshots/04-detail-wan-masked.png)
+
+### 5. Pengaturan — Ambang Redaman Optik Manual
+Batas **Optimal**, **Baik**, dan **Kritis** (dBm) dapat diubah manual. Nilai ini dipakai dashboard, filter Redaman kritis, meter RX daftar perangkat, dan klasifikasi RX di detail perangkat.
+
+![Settings Ambang Redaman](docs/screenshots/05-settings-optical-masked.png)
+
+### 6. Pengaturan — Autentikasi NBI & CWMP
+Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069 (`:7547`) beserta kredensialnya.
+
+![Settings Autentikasi NBI & CWMP](docs/screenshots/06-settings-security-masked.png)
+
+---
+
+## ✨ Fitur Lengkap
+
+### 1. Core TR-069 / CWMP Engine (`:7547`)
+- Mendukung **TR-098 (`InternetGatewayDevice.`)** dan **TR-181 (`Device.`)**.
+- RPC lengkap: `Inform`, `GetParameterValues`, `SetParameterValues`, `AddObject`, `DeleteObject`, `Reboot`, `FactoryReset`, `Download` (Push Firmware).
+- **Auth CWMP opsional**: tanpa autentikasi atau **Basic Auth** (diatur dari Pengaturan).
+- **Summon Instan (Connection Request)**: No-Auth, Basic Auth, dan HTTP Digest (MD5 / SHA-256), fallback kredensial global.
+- **Connection Request otomatis**: kredensial dikelola dari Pengaturan global (default `acs` / `acs123`), dibaca dari ONT saat Inform dan disinkronkan saat Auto-sync aktif.
+- **Anti-fault `9005` otomatis** dan auto-pruning riwayat task (500 terbaru).
+- **Refresh otomatis** modul WAN/Optik, WLAN, LAN, Hosts, Device Info, User Interface saat Inform.
+
+### 2. GenieACS-Compatible NBI API (`:7557`)
+- Endpoint: `/devices`, `/devices/{id}`, `/devices/{id}/tasks`, `/devices/{id}/tags/{tag}`, `/presets`, `/provisions`, `/virtual_parameters`, `/files`, `/tasks`, `/faults`.
+- Query style GenieACS: `$or`, `$and`, `$nor`, `$regex`/regex literal, `$gt/$gte/$lt/$lte`, `$ne/$in/$nin/$exists`, projection metadata & parameter.
+- Tanpa limit default (mendukung `limit`/`skip` eksplisit).
+- **Auth NBI opsional**: tanpa autentikasi atau **Basic Auth** (diatur dari Pengaturan); cocok untuk integrasi aplikasi/klien NBI eksternal.
+- Kompatibel dengan klien GenieACS NBI eksternal (query search/filter, detail perangkat, edit WiFi/WAN, lookup pelanggan).
+
+### 3. Dashboard & UI Modern
+- Layout **sidebar + topbar**, **Dark / Light Mode** (light mode aksen coffee), mobile drawer.
+- **URL persistent**: `/dashboard`, `/devices`, `/devices/<id>?tab=wan`, `/faults`, `/acs?tab=tasks`, `/settings`, `/import`, `/profiles`; refresh tetap di halaman yang sama, Back/Forward browser berfungsi.
+- **Halaman login `/login`** penuh (tanpa dashboard di belakang), redirect kembali ke halaman tujuan setelah login.
+- **Pagination server-side** untuk Perangkat, Tasks, Faults, dan parameter device.
+- **Tag langsung dari daftar perangkat** (dialog tambah tag, tampil di tabel/kartu; hapus dari detail).
+- **Port Forwarding CRUD**: tambah/edit/hapus aturan, auto pilih WAN INTERNET/PPPoE, dukungan parameter standar + ZTE.
+- **WAN CRUD**: tambah WAN (PPPoE Routed, FiberHome, Bridge PPP/IP, VLAN, binding LAN/SSID, opsi ZTE F670L), edit inline, hapus WAN.
+- **WLAN**: multi-SSID 2.4/5 GHz, edit SSID/password/security/channel/power, daftar client + RSSI.
+- **LAN**: IP/DHCP/DNS, status port Ethernet 1–4, daftar host.
+- **Diagnostik**: Ping dari ONT, Full Scan root, NTP/Time.
+- **Tasks & Semua parameter** dengan pencarian/filter.
+
+### 4. Pengaturan Lengkap
+- **Auto-refresh & Periodic Inform global**, pilihan modul refresh.
+- **Ambang redaman optik** manual (`Optimal > Baik > Kritis`).
+- **Autentikasi NBI & CWMP** (tanpa auth / Basic Auth).
+- **Identitas aplikasi & logo** — upload hanya **PNG / JPG / WebP maks 2 MB** (SVG ditolak).
+- **Login admin**: wajib login aktif default, ganti password.
+- **Keamanan login**: rate limit **maks 5 percobaan gagal**, lockout **15 menit**; mengganti username/password admin langsung **mematikan semua sesi lama**.
+- **Bulk provisioning tanpa script**: ubah URL ACS massal, ganti SuperUser Web GUI massal, atur Periodic Inform global, Auto-Set NTP.
+- **Vendor Profiles** bawaan untuk ZTE, Huawei, FiberHome, Nokia, CIOT/ZICG/RTEG/CMCC, VSOL, CDATA, Raisecom, BDCOM, Tenda, TP-Link, Netlink, Hioso, dll.
+
+### 5. Database & Performa
+- SQLite WAL + connection pool (`DB_POOL_SIZE`, default 6), `busy_timeout`, `synchronous=NORMAL`, cache & temp store tuning.
+- Index untuk `last_inform`, `rx_power`, `manufacturer`, `vendor_profile`, `tasks(created_at)`, `faults(created_at)`.
+- Query daftar/statistik berat dipindah ke `spawn_blocking`.
+- Import GenieACS 1-klik via NBI URL.
+
+---
+
+## 🔌 Daftar Port Default
+
+| Port | Layanan | Keterangan |
+| :---: | :--- | :--- |
+| **`15100`** | Admin Web Dashboard | `http://<IP-SERVER>:15100` |
+| **`7547`** | CWMP / TR-069 Server | ACS URL ONT: `http://<IP-SERVER>:7547/` |
+| **`7557`** | GenieACS NBI API | NBI & firmware file server untuk integrasi eksternal |
+
+---
+
+## 🚀 Cara Install
+
+```bash
+git clone https://forgejo.fajriyandi.com/Yandi/Rust-ACS.git
+cd Rust-ACS
+
+# Butuh Rust toolchain jika binary belum tersedia:
+# curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+
+sudo bash install.sh
+```
+
+Installer mendeteksi arsitektur (`x86_64`/`aarch64`), menginstal binary ke `/opt/rust-acs`, menyalin profil ke `/opt/rust-acs/profiles`, dan membuat service systemd `rust-acs`.
+
+> Uji lokal Windows/Linux:
+> ```powershell
+> $env:ADMIN_PORT="3069"; $env:CWMP_PORT="7549"; $env:NBI_PORT="7557"
+> cargo run --release
+> ```
+
+---
+
+## ⚙️ Manajemen Service & Backup
+
+```bash
+sudo systemctl status rust-acs
+sudo systemctl restart rust-acs
+sudo journalctl -u rust-acs -f
+
+# Backup database + WAL (aman saat service jalan)
+sqlite3 /opt/rust-acs/rust-acs.db ".backup '/root/backup-rust-acs-$(date +%F).db'"
+```
+
+### Environment Variables
+- `CWMP_PORT` (default `7547`)
+- `NBI_PORT` (default `7557`)
+- `ADMIN_PORT` (default `15100`)
+- `DB_PATH` (default `rust-acs.db`; service memakai `/opt/rust-acs/rust-acs.db`)
+- `PROFILES_DIR` (default `profiles`)
+- `DB_POOL_SIZE` (default `6`)
+
+---
+
+## 🔗 Contoh Akses NBI API (`:7557`)
+
+Jika autentikasi NBI **nonaktif**, tanpa header auth:
+
+```bash
+curl http://<IP-SERVER>:7557/devices
+```
+
+Jika autentikasi NBI **aktif** di Pengaturan (contoh `acs` / `acs123`):
+
+```bash
+curl -u acs:acs123 "http://<IP-SERVER>:7557/devices?limit=50&skip=0"
+
+# Kirim reboot + summon
+curl -u acs:acs123 -X POST \
+  "http://<IP-SERVER>:7557/devices/<DEVICE_ID>/tasks?connection_request" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"reboot"}'
+
+# Upload firmware
+curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-binary @firmware.bin
+```
+
+---
+
+## 🔐 Keamanan
+
+- Login admin aktif secara default (`admin` / `admin123`) — **wajib diganti** sebelum diekspos ke publik.
+- Login dilindungi rate limit/lockout: **5 percobaan gagal → terkunci 15 menit** (per IP + username).
+- Mengganti username/password admin langsung mengakhiri **semua sesi login lama**.
+- **Autentikasi NBI & CWMP** dapat diaktifkan/nonaktifkan terpisah lewat **Pengaturan → Autentikasi NBI & CWMP**.
+- Upload logo hanya **PNG / JPG / WebP** (maks 2 MB); SVG ditolak.
+- Kredensial Connection Request default `acs` / `acs123` dan dikelola otomatis dari pengaturan global.
+- Untuk produksi, disarankan: pasang reverse proxy HTTPS (Nginx/Caddy), batasi port `15100`/`7557`/`7547` dengan firewall/VPN, jalankan service sebagai user non-root, dan `chmod 600 /opt/rust-acs/rust-acs.db*`.
+
+---
+
+## 🗺️ URL Halaman Admin
+
+| URL | Halaman |
+| :--- | :--- |
+| `/login` | Login admin |
+| `/dashboard` | Dashboard |
+| `/devices` | Daftar perangkat (filter/search/page tersimpan di query URL) |
+| `/devices/<device-id>?tab=wan` | Detail perangkat + tab aktif |
+| `/faults` | Riwayat fault |
+| `/acs?tab=tasks` | ACS Engine |
+| `/settings` | Pengaturan |
+| `/import` | Import GenieACS |
+| `/profiles` | Profil Vendor |
+
+---
+
+<div align="center">
+Dibangun dengan ⚡ <b>Rust + Tokio + Axum + SQLite</b> oleh <b>Rust-ACS</b>
+</div>

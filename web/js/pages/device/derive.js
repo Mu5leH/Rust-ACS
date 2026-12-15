@@ -1,0 +1,372 @@
+const WAN_VLAN_KEYS = [
+  'X_CMCC_VLANIDMark',
+  'X_ZTE-COM_VLANID',
+  'X_ZTE-COM_VlanID',
+  'X_HW_VLAN',
+  'X_FH_VLAN',
+  'X_CT-COM_VlanID',
+  'X_ALU_COM_VlanID',
+  'VLANID',
+  'VLANIDMark',
+];
+
+function toNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(String(value).trim().replace(/[^\d+.-]/g, ''));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function round(value, digits = 2) {
+  if (value === null || value === undefined) return null;
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+export function pickLeaf(wan, keys) {
+  for (const key of keys) {
+    if (wan.leaves[key] !== undefined) return [key, wan.leaves[key]];
+  }
+  return [keys[0], ''];
+}
+
+export function collectWanSlots(params) {
+  const wanMap = {};
+
+  params.forEach((param) => {
+    const match = param.path.match(
+      /^(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(WANPPPConnection|WANIPConnection)\.\d+)\.(.+)$/
+    );
+    if (!match) return;
+
+    const base = match[1];
+    wanMap[base] = wanMap[base] || { base, kind: match[2], leaves: {} };
+    wanMap[base].leaves[match[3]] = param.value;
+  });
+
+  return Object.values(wanMap).sort((a, b) => a.base.localeCompare(b.base));
+}
+
+function isEnabled(value) {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes';
+}
+
+function scoreWan(wan) {
+  const leaves = wan.leaves;
+  let score = 10;
+  if (String(leaves.ConnectionStatus || '').toLowerCase() === 'connected') score += 50;
+  if (isEnabled(leaves.Enable)) score += 20;
+
+  const serviceText = [leaves['X_ZTE-COM_ServiceList'], leaves['X_CMCC_ServiceList'], leaves.Name]
+    .filter(Boolean)
+    .join(' ')
+    .toUpperCase();
+  if (serviceText.includes('INTERNET')) score += 30;
+  else if (serviceText === 'TR069') score -= 25;
+
+  const ip = leaves.ExternalIPAddress || '';
+  if (ip && ip !== '0.0.0.0') score += 15;
+  if (wan.kind === 'WANPPPConnection') score += 5;
+  return score;
+}
+
+export function getPrimaryWan(wans) {
+  if (!wans.length) return null;
+  return [...wans].sort((a, b) => {
+    const diff = scoreWan(b) - scoreWan(a);
+    if (diff !== 0) return diff;
+    return a.base.localeCompare(b.base);
+  })[0];
+}
+
+export function getPrimaryVlan(wans) {
+  const primaryWan = getPrimaryWan(wans);
+  if (!primaryWan) return { value: '', path: '', key: '', wan: null };
+
+  const [key, rawValue] = pickLeaf(primaryWan, WAN_VLAN_KEYS);
+  const value = rawValue === undefined || rawValue === null ? '' : String(rawValue).trim();
+  const valid = value && value !== '-1' ? value : '';
+  return {
+    value: valid,
+    key,
+    path: valid ? `${primaryWan.base}.${key}` : '',
+    wan: primaryWan,
+  };
+}
+
+export function collectPortMappings(params) {
+  const mappingMap = {};
+
+  params.forEach((param) => {
+    const match = param.path.match(
+      /^(InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(?:WANPPPConnection|WANIPConnection)\.\d+)\.PortMapping\.(\d+)\.(.+)$/
+    );
+    if (!match) return;
+
+    const key = `${match[1]}.${match[2]}`;
+    mappingMap[key] = mappingMap[key] || {
+      wanBase: match[1],
+      idx: parseInt(match[2], 10),
+      leaves: {},
+    };
+    mappingMap[key].leaves[match[3]] = param.value;
+  });
+
+  return Object.values(mappingMap).sort((a, b) => {
+    const byWan = a.wanBase.localeCompare(b.wanBase);
+    return byWan || a.idx - b.idx;
+  });
+}
+
+export function isPortMappingEnabled(mapping) {
+  const flag = mapping.leaves.PortMappingEnabled;
+  return flag === undefined || flag === '' ? true : isEnabled(flag);
+}
+
+export function getOpticalInfo(pmap, device) {
+  const keys = Object.keys(pmap).sort((a, b) => {
+    const aPrimary = a.startsWith('InternetGatewayDevice.WANDevice.1.') ? 0 : 1;
+    const bPrimary = b.startsWith('InternetGatewayDevice.WANDevice.1.') ? 0 : 1;
+    return aPrimary - bPrimary || a.localeCompare(b);
+  });
+
+  const findValue = (patterns) => {
+    for (const pattern of patterns) {
+      for (const key of keys) {
+        if (!pattern.test(key) || key.includes('.Stats.')) continue;
+        const value = pmap[key];
+        if (value !== undefined && value !== null && String(value).trim() !== '') {
+          return value;
+        }
+      }
+    }
+    return null;
+  };
+
+  const rawRx = toNumber(findValue([
+    /InterfaceConfig\.RXPower$/,
+    /InterfaceConfig\.RxPower$/,
+    /InterfaceConfig\.OpticalPower$/,
+    /^Device\.Optical\..*\.RxPower$/,
+  ]));
+  const rx = rawRx !== null && rawRx <= 0 && rawRx > -50 ? rawRx : device.rx_power;
+
+  const rawTx = toNumber(findValue([
+    /InterfaceConfig\.TXPower$/,
+    /InterfaceConfig\.TxPower$/,
+    /^Device\.Optical\..*\.TxPower$/,
+  ]));
+  const tx = rawTx !== null && rawTx !== 0 && rawTx > -15 && rawTx < 15
+    ? rawTx
+    : device.tx_power;
+
+  const rawTemp = toNumber(findValue([
+    /InterfaceConfig\.TransceiverTemperature$/,
+    /InterfaceConfig\.Temperature$/,
+    /^Device\.Optical\..*\.Temperature$/,
+  ]));
+  let temperature = device.temperature;
+  if (rawTemp !== null) {
+    temperature = rawTemp > 150 ? rawTemp / 256 : rawTemp;
+    temperature = round(temperature, 1);
+  }
+
+  const biasCurrent = round(toNumber(findValue([
+    /InterfaceConfig\.BiasCurrent$/,
+    /^Device\.Optical\..*\.BiasCurrent$/,
+  ])), 2);
+
+  const rawVoltage = toNumber(findValue([
+    /InterfaceConfig\.SupplyVoltage$/,
+    /^Device\.Optical\..*\.SupplyVoltage$/,
+  ]));
+  const supplyVoltage = rawVoltage === null
+    ? null
+    : round(rawVoltage > 100 ? rawVoltage / 1000 : rawVoltage, 3);
+
+  const ponStatus = findValue([
+    /InterfaceConfig\.Status$/,
+    /^Device\.Optical\..*\.Status$/,
+    /^InternetGatewayDevice\.WANDevice\.\d+\.WANCommonInterfaceConfig\.PhysicalLinkStatus$/,
+  ]);
+
+  const statsValue = (suffix) => keys
+    .filter((key) => key.includes('InterfaceConfig.Stats.') && key.endsWith(suffix))
+    .map((key) => pmap[key])
+    .find((value) => value !== undefined && value !== null && String(value).trim() !== '') ?? null;
+
+  return {
+    rx,
+    tx: round(tx, 2),
+    temperature,
+    biasCurrent,
+    supplyVoltage,
+    ponStatus: ponStatus ? String(ponStatus) : '',
+    fecError: statsValue('FECError'),
+    hecError: statsValue('HECError'),
+    dropPackets: statsValue('DropPackets'),
+    bytesReceived: statsValue('BytesReceived'),
+    bytesSent: statsValue('BytesSent'),
+  };
+}
+
+export function rxQuality(rx, thresholds = null) {
+  if (rx === null || rx === undefined) return { label: 'N/A', className: 'tag-warn' };
+  const optimal = thresholds?.optimal ?? -20;
+  const good = thresholds?.good ?? -24;
+  const alarm = thresholds?.alarm ?? -27;
+  if (rx > optimal) return { label: 'Optimal', className: 'tag-on' };
+  if (rx > good) return { label: 'Baik', className: 'tag-on' };
+  if (rx > alarm) return { label: 'Waspada', className: 'tag-warn' };
+  return { label: 'Kritis', className: 'tag-off' };
+}
+
+export function formatDbm(value, signed = false) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '-';
+  const numeric = Number(value);
+  const prefix = signed && numeric > 0 ? '+' : '';
+  return `${prefix}${numeric.toFixed(2)} dBm`;
+}
+
+export function getWlanBand(leaves, idx) {
+  const raw = leaves['X_ZTE-COM_OperatingFrequencyBand']
+    || leaves['X_ZTE-COM_WLAN_SupportedFrequencyBands']
+    || leaves['X_ZTE-COM_WLAN_Radio']
+    || '';
+  if (String(raw).toLowerCase().includes('5')) return '5GHz';
+  if (String(raw).toLowerCase().includes('2.4')) return '2.4GHz';
+  return idx >= 5 ? '5GHz' : '2.4GHz';
+}
+
+export function shortBand(band) {
+  return String(band).toLowerCase().includes('5') ? '5G' : '2.4G';
+}
+
+export function formatClientRate(raw) {
+  const numeric = toNumber(raw);
+  if (numeric === null || numeric <= 0) return raw ? String(raw) : '-';
+  if (numeric >= 1000) {
+    const mbps = numeric / 1000;
+    return `${Number.isInteger(mbps) ? mbps : mbps.toFixed(1)} Mbps`;
+  }
+  return `${numeric} Mbps`;
+}
+
+export function getWifiSummary(params) {
+  const wlanMap = {};
+  const assocMap = {};
+  const hostMap = {};
+
+  params.forEach((param) => {
+    const wlanMatch = param.path.match(/^(InternetGatewayDevice\.LANDevice\.1\.WLANConfiguration\.(\d+))\.(.+)$/);
+    if (wlanMatch) {
+      const idx = parseInt(wlanMatch[2], 10);
+      wlanMap[idx] = wlanMap[idx] || { base: wlanMatch[1], idx, leaves: {} };
+      wlanMap[idx].leaves[wlanMatch[3]] = param.value;
+    }
+
+    const assocMatch = param.path.match(/WLANConfiguration\.(\d+)\.AssociatedDevice\.(\d+)\.(.+)$/);
+    if (assocMatch) {
+      const key = `${assocMatch[1]}.${assocMatch[2]}`;
+      assocMap[key] = assocMap[key] || {
+        wlan: parseInt(assocMatch[1], 10),
+        idx: parseInt(assocMatch[2], 10),
+        leaves: {},
+      };
+      assocMap[key].leaves[assocMatch[3]] = param.value;
+    }
+
+    const hostMatch = param.path.match(/Hosts\.Host\.(\d+)\.(.+)$/);
+    if (hostMatch) {
+      hostMap[hostMatch[1]] = hostMap[hostMatch[1]] || {};
+      hostMap[hostMatch[1]][hostMatch[2]] = param.value;
+    }
+  });
+
+  const wlans = Object.values(wlanMap)
+    .map((wlan) => ({
+      ...wlan,
+      band: getWlanBand(wlan.leaves, wlan.idx),
+      enabled: isEnabled(wlan.leaves.Enable),
+      ssid: wlan.leaves.SSID || '',
+    }))
+    .sort((a, b) => a.idx - b.idx);
+
+  const hostByMac = {};
+  Object.values(hostMap).forEach((host) => {
+    if (host.MACAddress && host.HostName) {
+      hostByMac[String(host.MACAddress).toUpperCase()] = host.HostName;
+    }
+  });
+
+  const wlanByIdx = Object.fromEntries(wlans.map((wlan) => [wlan.idx, wlan]));
+  const associated = Object.values(assocMap)
+    .map((item) => {
+      const leaves = item.leaves;
+      const wlan = wlanByIdx[item.wlan];
+      const mac = leaves.AssociatedDeviceMACAddress || leaves.X_ZTE-COM_MACAddress || leaves.MACAddress || '-';
+      const hostName = hostByMac[String(mac).toUpperCase()] || '';
+      const name = leaves['X_ZTE-COM_AssociatedDeviceName'] || hostName || '';
+      const rssi = leaves['X_ZTE-COM_WLAN_RSSI']
+        || leaves['X_ZTE-COM_Rssi']
+        || leaves.AssociatedDeviceRssi
+        || leaves['X_ZTE-COM_WLAN_ClientSignalStrength']
+        || leaves['X_ZTE-COM_SignalStrength']
+        || leaves.X_CMCC_RSSI
+        || leaves.X_CT_COM_RSSI
+        || leaves.RSSI
+        || '';
+      const snr = leaves['X_ZTE-COM_WLAN_SNR'] || '';
+      const radio = leaves['X_ZTE-COM_WLAN_Radio'] || (wlan ? wlan.band : '');
+      const auth = leaves.AssociatedDeviceAuthenticationState || leaves.AuthenticationState || '';
+      const isConnected = auth === '1' || String(auth).toLowerCase() === 'true';
+      return {
+        ...item,
+        mac,
+        ip: leaves.AssociatedDeviceIPAddress || leaves.IPAddress || '',
+        name,
+        hostName,
+        rssi,
+        snr,
+        radio: radio || '2.4GHz',
+        mode: leaves['X_ZTE-COM_WLAN_ClientMode'] || '',
+        rate: leaves['X_ZTE-COM_WLAN_ClientDataRate']
+          || leaves.AssociatedDeviceRate
+          || leaves.LastDataTransmitRate
+          || '',
+        auth,
+        isConnected,
+        ssid: wlan ? wlan.ssid : '',
+      };
+    })
+    .sort((a, b) => a.wlan - b.wlan || a.idx - b.idx);
+
+  const activeWlans = wlans.filter((wlan) => wlan.enabled && wlan.ssid);
+  const clientsByBand = { '2.4GHz': 0, '5GHz': 0 };
+  associated.forEach((client) => {
+    const band = shortBand(client.radio) === '5G' ? '5GHz' : '2.4GHz';
+    clientsByBand[band] += 1;
+  });
+
+  return {
+    wlans,
+    associated,
+    activeWlans,
+    clientsByBand,
+    activeClientCount: associated.length,
+  };
+}
+
+export function bandBreakdownHtml(clientsByBand) {
+  const count24 = Number(clientsByBand?.['2.4GHz'] || 0);
+  const count5 = Number(clientsByBand?.['5GHz'] || 0);
+
+  const item = (label, count) => `
+    <span class="band-item">
+      <span class="band-label">${label}:</span>
+      <strong class="band-count">${count}</strong>
+      <span class="band-unit">client</span>
+    </span>`;
+
+  return `<span class="band-breakdown">${item('2.4 GHz', count24)}${item('5 GHz', count5)}</span>`;
+}
