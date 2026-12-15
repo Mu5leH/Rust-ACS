@@ -56,6 +56,11 @@ export async function saveSettings() {
     bulk_superuser_target: fieldValue('#s_su_target', 'online'),
     bulk_superuser_user: fieldValue('#s_su_user', ''),
     bulk_superuser_pass: fieldValue('#s_su_pass', ''),
+    bulk_user_enabled: fieldValue('#s_ru_enabled', 'false'),
+    bulk_user_auto: isChecked('#s_ru_auto') ? 'true' : 'false',
+    bulk_user_target: fieldValue('#s_ru_target', 'online'),
+    bulk_user_user: fieldValue('#s_ru_user', ''),
+    bulk_user_pass: fieldValue('#s_ru_pass', ''),
     bulk_acs_url_enabled: fieldValue('#s_acs_enabled', 'false'),
     bulk_acs_url_auto: isChecked('#s_acs_auto') ? 'true' : 'false',
     bulk_acs_url_target: fieldValue('#s_acs_target', 'online'),
@@ -278,6 +283,58 @@ export const settingsActions = {
       const message = result.error || 'Gagal menjalankan ganti SuperUser massal';
       toast(message, 'error');
       setBulkResult('#bulkSuResult', message, 'error');
+    }
+  },
+
+  'toggle-bulk-ru-state': (el) => {
+    const enabled = el.value === 'true';
+    setBulkButtonState({
+      enabled,
+      buttonSelector: '#btnRunBulkRu',
+      tagSelector: '#ruStatusTag',
+    });
+  },
+
+  'run-bulk-ru': async () => {
+    if ($('#s_ru_enabled')?.value !== 'true') {
+      toast('Aktifkan status fitur massal terlebih dahulu');
+      return;
+    }
+
+    const username = ($('#s_ru_user')?.value || '').trim();
+    const password = ($('#s_ru_pass')?.value || '').trim();
+    const target = $('#s_ru_target')?.value || 'online';
+    const summon = Boolean($('#s_ru_summon')?.checked);
+
+    if (!username && !password) {
+      toast('Isi minimal username atau password User Biasa baru');
+      return;
+    }
+
+    const targetLabel = $('#s_ru_target')?.selectedOptions?.[0]?.textContent || target;
+    const confirmed = confirm(
+      `Yakin jalankan ganti User Biasa login ONU secara massal?\n\nTarget: ${targetLabel}\nUsername baru: ${username || '(tidak diubah)'}\nPassword baru: ${password ? '••••••••' : '(tidak diubah)'}\nAuto summon: ${summon ? 'Ya' : 'Tidak'}`
+    );
+    if (!confirmed) return;
+
+    await saveSettings();
+    setBulkResult('#bulkRuResult', 'Mengantrekan task User Biasa ke ONT target...');
+
+    const result = await api('/api/devices/bulk-user', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, target, summon }),
+    });
+
+    if (result.ok) {
+      toast(result.message || 'Task User Biasa diantrekan');
+      setBulkResult(
+        '#bulkRuResult',
+        `${result.message || 'Task User Biasa diantrekan'} (total perangkat di DB: ${result.total_devices ?? '-'})`
+      );
+    } else {
+      const message = result.error || 'Gagal menjalankan ganti User Biasa massal';
+      toast(message, 'error');
+      setBulkResult('#bulkRuResult', message, 'error');
     }
   },
 };

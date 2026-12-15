@@ -5,6 +5,7 @@ import { renderBrandingSection } from './sections/branding.js';
 import { renderSecurityAuthSection } from './sections/security-auth.js';
 import { renderBulkAcsSection } from './sections/bulk-acs.js';
 import { renderBulkSuperuserSection } from './sections/bulk-superuser.js';
+import { renderBulkUserSection } from './sections/bulk-user.js';
 import { renderVendorProfilesSection } from './sections/vendor-profiles.js';
 
 export async function renderSettings(view) {
@@ -29,6 +30,7 @@ export async function renderSettings(view) {
         ${renderBrandingSection(settings)}
         ${renderBulkAcsSection(settings, profiles)}
         ${renderBulkSuperuserSection(settings, profiles)}
+        ${renderBulkUserSection(settings, profiles)}
         ${renderVendorProfilesSection(profiles)}
       </div>
     </div>`;

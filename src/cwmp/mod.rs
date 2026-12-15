@@ -119,6 +119,63 @@ pub fn resolve_superuser_params(
     updates
 }
 
+pub fn resolve_regular_user_params(
+    vendor_profile: &str,
+    pmap: &HashMap<String, String>,
+    username: &str,
+    password: &str,
+) -> Vec<serde_json::Value> {
+    let pick = |cands: &[&str]| -> String {
+        for &c in cands {
+            if pmap.contains_key(c) {
+                return c.to_string();
+            }
+        }
+        cands[0].to_string()
+    };
+
+    let (u_cands, p_cands): (&[&str], &[&str]) = match vendor_profile {
+        "huawei" => (
+            &["InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.UserName"],
+            &["InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.Password"],
+        ),
+        "fiberhome" => (
+            &["InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebUsername"],
+            &["InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword"],
+        ),
+        _ => (
+            &[
+                "InternetGatewayDevice.X_CT-COM_UserInfo.UserName",
+                "InternetGatewayDevice.X_CU_Function.Web.UserName",
+                "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName",
+                "InternetGatewayDevice.User.2.Username",
+            ],
+            &[
+                "InternetGatewayDevice.X_CU_Function.Web.UserPassword",
+                "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword",
+                "InternetGatewayDevice.User.2.Password",
+            ],
+        ),
+    };
+
+    let mut updates = Vec::new();
+    if !username.is_empty() {
+        updates.push(serde_json::json!({
+            "name": pick(u_cands),
+            "value": username,
+            "type": "xsd:string"
+        }));
+    }
+    if !password.is_empty() {
+        updates.push(serde_json::json!({
+            "name": pick(p_cands),
+            "value": password,
+            "type": "xsd:string"
+        }));
+    }
+    updates
+}
+
 fn mark_unsupported_subtrees(db: &Db, device_id: &str, paths: &[String]) {
     if paths.is_empty() {
         return;
@@ -529,6 +586,21 @@ pub async fn cwmp_handler(
                     let su_updates = resolve_superuser_params(&tel.vendor_profile, &all_params, su_u, su_p);
                     if !su_updates.is_empty() {
                         let _ = state.db.enqueue_task(&device_id, "set_params", &serde_json::json!({ "params": su_updates }));
+                    }
+                }
+            }
+
+            // Optional No-Script Auto-Provision: Regular User Web GUI on new device / BOOTSTRAP / BOOT
+            if is_boot
+                && settings.get("bulk_user_enabled").map(|v| v == "true").unwrap_or(false)
+                && settings.get("bulk_user_auto").map(|v| v == "true").unwrap_or(false)
+            {
+                let ru_u = settings.get("bulk_user_user").map(|s| s.trim()).unwrap_or("");
+                let ru_p = settings.get("bulk_user_pass").map(|s| s.trim()).unwrap_or("");
+                if !ru_u.is_empty() || !ru_p.is_empty() {
+                    let ru_updates = resolve_regular_user_params(&tel.vendor_profile, &all_params, ru_u, ru_p);
+                    if !ru_updates.is_empty() {
+                        let _ = state.db.enqueue_task(&device_id, "set_params", &serde_json::json!({ "params": ru_updates }));
                     }
                 }
             }

@@ -169,6 +169,7 @@ pub fn admin_router(state: ApiState) -> Router {
         .route("/api/devices", get(list_devices))
         .route("/api/devices/bulk-delete", post(bulk_delete_devices))
         .route("/api/devices/bulk-superuser", post(bulk_set_superuser))
+        .route("/api/devices/bulk-user", post(bulk_set_regular_user))
         .route("/api/devices/bulk-inform-interval", post(bulk_set_inform_interval))
         .route("/api/devices/bulk-acs-url", post(bulk_set_acs_url))
         .route("/api/devices/{id}", get(get_device_detail).delete(delete_device_api))
@@ -501,6 +502,148 @@ async fn bulk_set_superuser(
             "total_devices": all_devs.len(),
             "target": target,
             "message": format!("Berhasil antrekan ganti SuperUser ke {} ONT ({} Summon berjalan di background)", queued, summon_dispatched)
+        })),
+    )
+}
+
+#[derive(Deserialize)]
+struct BulkRegularUserReq {
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    target: String,
+    #[serde(default = "default_true")]
+    summon: bool,
+}
+
+async fn bulk_set_regular_user(
+    State(st): State<ApiState>,
+    Json(req): Json<BulkRegularUserReq>,
+) -> impl IntoResponse {
+    let settings = st.db.get_all_settings().unwrap_or_default();
+    let enabled = settings
+        .get("bulk_user_enabled")
+        .map(|v| v == "true")
+        .unwrap_or(false);
+    if !enabled {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Fitur Ganti User Biasa Massal masih Nonaktif. Aktifkan & simpan dulu di form."
+            })),
+        );
+    }
+
+    let username = if !req.username.trim().is_empty() {
+        req.username.trim().to_string()
+    } else {
+        settings
+            .get("bulk_user_user")
+            .cloned()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let password = if !req.password.trim().is_empty() {
+        req.password.trim().to_string()
+    } else {
+        settings
+            .get("bulk_user_pass")
+            .cloned()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+
+    if username.is_empty() && password.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Isi minimal Username atau Password User Biasa baru terlebih dahulu."
+            })),
+        );
+    }
+
+    let target = if !req.target.trim().is_empty() {
+        req.target.trim().to_string()
+    } else {
+        settings
+            .get("bulk_user_target")
+            .cloned()
+            .unwrap_or_else(|| "online".to_string())
+    };
+
+    let all_devs = st.db.list_devices(None).unwrap_or_default();
+    let mut queued = 0usize;
+    let mut to_summon: Vec<(String, String, String)> = Vec::new();
+
+    for d in &all_devs {
+        let is_online = crate::db::is_recent_rfc3339(&d.last_inform, 600);
+
+        let matched = match target.as_str() {
+            "all" => true,
+            "online" => is_online,
+            vendor => d.vendor_profile == vendor,
+        };
+        if !matched {
+            continue;
+        }
+
+        let pmap = st.db.get_device_params_map(&d.id).unwrap_or_default();
+        let updates = cwmp::resolve_regular_user_params(&d.vendor_profile, &pmap, &username, &password);
+        if updates.is_empty() {
+            continue;
+        }
+
+        if st
+            .db
+            .enqueue_task(&d.id, "set_params", &serde_json::json!({ "params": updates }))
+            .is_ok()
+        {
+            queued += 1;
+            if req.summon && !d.connection_request_url.trim().is_empty() {
+                to_summon.push((
+                    d.connection_request_url.clone(),
+                    d.connection_request_user.clone(),
+                    d.connection_request_pass.clone(),
+                ));
+            }
+        }
+    }
+
+    let summon_dispatched = to_summon.len();
+    if !to_summon.is_empty() {
+        tokio::spawn(async move {
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+            let mut handles = Vec::new();
+            for (url, u, p) in to_summon {
+                let permit = sem.clone().acquire_owned().await;
+                if let Ok(permit) = permit {
+                    handles.push(tokio::spawn(async move {
+                        let _p = permit;
+                        let _ = cwmp::summon_device(&url, &u, &p).await;
+                    }));
+                }
+            }
+            for h in handles {
+                let _ = h.await;
+            }
+        });
+    }
+
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "queued": queued,
+            "summon_dispatched": summon_dispatched,
+            "total_devices": all_devs.len(),
+            "target": target,
+            "message": format!("Berhasil antrekan ganti User Biasa ke {} ONT ({} Summon berjalan di background)", queued, summon_dispatched)
         })),
     )
 }
