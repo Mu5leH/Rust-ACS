@@ -262,6 +262,16 @@
   border-top: 1px solid var(--border);
 }
 
+.footer-credit {
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.footer-credit:hover {
+  color: var(--accent);
+}
+
 /* Login */
 
 body.auth-pending .app-shell,
@@ -312,6 +322,22 @@ body.auth-locked .app-shell {
 
 .login-card .field {
   margin-bottom: 12px;
+}
+
+.login-credit {
+  margin-top: 14px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.login-credit a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.login-credit a:hover {
+  text-decoration: underline;
 }
 
 @media (max-width: 960px) {

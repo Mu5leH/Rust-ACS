@@ -22,6 +22,18 @@
 
 Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT Indonesia) dikemas dalam **1 file binary tunggal (~9 MB)** + **1 file database SQLite (WAL mode)**.
 
+---
+
+## 🙏 Kredit & Atribusi
+
+Project **Rust-ACS** ini adalah **fork dan edit dari TR069-RUST** yang dibuat pertama kali oleh **Alijaya**:
+
+🔗 **Sumber asli:** [https://git.alijaya.com/alijayanet/TR069-RUST](https://git.alijaya.com/alijayanet/TR069-RUST)
+
+Terima kasih kepada **Alijaya** atas kontribusi dan fondasi awal project ini.
+
+---
+
 | Aspek | Stack Lama (GenieACS + MongoDB + Python) | **Rust-ACS (Pure Rust)** |
 | :--- | :--- | :--- |
 | **Pemakaian RAM (830 ONT)** | ~1.300 MB | **~32 MB** |
@@ -224,5 +236,6 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 ---
 
 <div align="center">
-Dibangun dengan ⚡ <b>Rust + Tokio + Axum + SQLite</b> oleh <b>Rust-ACS</b>
+Dibangun dengan ⚡ <b>Rust + Tokio + Axum + SQLite</b><br>
+Fork &amp; edit dari <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> oleh <b>Alijaya</b>
 </div>
