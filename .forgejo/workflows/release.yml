@@ -10,9 +10,9 @@ on:
 
 jobs:
   build:
-    runs-on: docker
-    container:
-      image: ghcr.io/catthehacker/ubuntu:act-22.04
+    # Label runner Forgejo native/host (tanpa Docker). Sesuaikan bila runner
+    # kamu memakai label lain, mis. `native` atau `self-hosted`.
+    runs-on: host
 
     steps:
       - name: Checkout
