@@ -51,7 +51,12 @@ export function renderWlanTab({ device, params, editCell }) {
         <td>${editCell(wlan.base + '.BeaconType', wlan.leaves.BeaconType)}</td>
         <td>${editCell(wlan.base + '.Channel', wlan.leaves.Channel)}</td>
         <td>${editCell(wlan.base + '.TransmitPower', wlan.leaves.TransmitPower)}</td>
-        <td class="mono">${esc(wlan.leaves.TotalAssociations || wlan.leaves.AssociatedDeviceNumberOfEntries || '0')}</td>
+        <td class="mono">${esc(
+          wlan.leaves.TotalAssociations
+          || wlan.leaves.AssociatedDeviceNumberOfEntries
+          || associated.filter((item) => item.wlan === wlan.idx).length
+          || '0'
+        )}</td>
         <td class="mono">${esc(wlan.leaves.BSSID || '-')}</td>
       </tr>`;
   }).join('');
@@ -65,7 +70,7 @@ export function renderWlanTab({ device, params, editCell }) {
       <tr>
         <td><strong>${esc(displayName)}</strong></td>
         <td>
-          <strong>WLAN ${esc(item.wlan)}</strong>
+          <strong>${item.wlan != null ? `WLAN ${esc(item.wlan)}` : 'WiFi host'}</strong>
           <small class="muted">${esc(item.ssid || '-')} · ${esc(shortBand(item.radio))}</small>
         </td>
         <td class="mono">${esc(item.mac)}</td>
