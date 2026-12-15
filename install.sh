@@ -7,6 +7,8 @@ set -euo pipefail
 INSTALL_DIR="/opt/rust-acs"
 SERVICE_NAME="rust-acs"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
 
 log() { echo "[install] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -137,7 +139,58 @@ install_rust_toolchain() {
     CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" sh -s -- -y --profile minimal --default-toolchain stable
 }
 
+download_prebuilt() {
+  local asset="rust-acs-linux-$BIN_ARCH"
+  local out="$TMP_DIR/$asset"
+  local urls=()
+
+  if [ -n "${RUST_ACS_BIN_URL:-}" ]; then
+    urls+=("$RUST_ACS_BIN_URL")
+  elif [ -n "${RUST_ACS_RELEASE_BASE:-}" ]; then
+    urls+=("${RUST_ACS_RELEASE_BASE%/}/$asset")
+  else
+    urls+=("https://github.com/fajriyandi/Rust-ACS/releases/latest/download/$asset")
+    urls+=("https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/latest/download/$asset")
+  fi
+
+  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    install_build_prereqs
+  fi
+
+  local url
+  for url in "${urls[@]}"; do
+    log "Mencoba mengunduh binary prebuilt ($BIN_ARCH): $url"
+    rm -f "$out"
+    if command -v curl >/dev/null 2>&1; then
+      if ! curl --proto '=https' --tlsv1.2 -fL --retry 2 --connect-timeout 15 -o "$out" "$url"; then
+        log "Binary prebuilt tidak tersedia di $url"
+        continue
+      fi
+    else
+      if ! wget -q -O "$out" "$url"; then
+        log "Binary prebuilt tidak tersedia di $url"
+        continue
+      fi
+    fi
+
+    if [ ! -s "$out" ] || ! binary_matches_arch "$out"; then
+      log "Binary unduhan tidak valid / arsitektur tidak cocok: $url"
+      rm -f "$out"
+      continue
+    fi
+
+    chmod +x "$out"
+    echo "$out"
+    return 0
+  done
+  return 1
+}
+
 BIN_SRC="$(find_binary || true)"
+
+if [ -z "$BIN_SRC" ] && [ "${RUST_ACS_FORCE_BUILD:-0}" != "1" ]; then
+  BIN_SRC="$(download_prebuilt || true)"
+fi
 
 if [ -z "$BIN_SRC" ] && [ -f "$SCRIPT_DIR/Cargo.toml" ]; then
   CARGO_BIN="$(find_cargo || true)"
@@ -158,8 +211,9 @@ fi
 if [ -z "$BIN_SRC" ] || [ ! -f "$BIN_SRC" ]; then
   echo "Binary rust-acs untuk arsitektur $BIN_ARCH tidak ditemukan." >&2
   echo "Jalankan installer dari dalam folder repo Rust-ACS (pastikan ada Cargo.toml)," >&2
-  echo "atau set RUST_ACS_BIN=/path/ke/rust-acs." >&2
-  echo "Catatan: binary tidak ikut tersimpan di git; pada server fresh installer akan build otomatis (butuh internet untuk rustup + crate)." >&2
+  echo "atau set RUST_ACS_BIN=/path/ke/rust-acs / RUST_ACS_BIN_URL=<url binary>." >&2
+  echo "Catatan: binary prebuilt diunduh dari GitHub Releases; jika gagal, installer build otomatis dari source (butuh internet untuk rustup + crate)." >&2
+  echo "Gunakan RUST_ACS_FORCE_BUILD=1 untuk memaksa build dari source." >&2
   exit 1
 fi
 

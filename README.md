@@ -155,21 +155,51 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 
 ## 🚀 Cara Install
 
+### Opsi 1 — Binary prebuilt (tanpa build)
+
+Installer otomatis mengunduh binary siap pakai sesuai arsitektur (`x86_64`/`aarch64`) dari GitHub Releases / Forgejo Releases. Jika binary prebuilt belum/tidak tersedia, installer otomatis fallback build dari source.
+
+```bash
+git clone https://forgejo.fajriyandi.com/Yandi/Rust-ACS.git
+cd Rust-ACS
+sudo bash install.sh
+```
+
+Atau unduh binary langsung secara manual:
+
+```bash
+# Ganti x86_64 -> aarch64 sesuai arsitektur server
+curl -fL -o rust-acs-linux-x86_64 \
+  https://github.com/fajriyandi/Rust-ACS/releases/latest/download/rust-acs-linux-x86_64
+chmod +x rust-acs-linux-x86_64
+sudo bash install.sh
+```
+
+Variabel opsional installer:
+- `RUST_ACS_BIN=/path/ke/rust-acs` — pakai binary lokal.
+- `RUST_ACS_BIN_URL=<url>` — unduh binary dari URL tertentu.
+- `RUST_ACS_RELEASE_BASE=<url>` — ganti base URL release (default coba GitHub lalu Forgejo).
+- `RUST_ACS_FORCE_BUILD=1 sudo -E bash install.sh` — paksa build dari source (mis. setelah mengubah kode).
+
+### Opsi 2 — Build dari source
+
 ```bash
 git clone https://forgejo.fajriyandi.com/Yandi/Rust-ACS.git
 cd Rust-ACS
 
-# Butuh Rust toolchain jika binary belum tersedia:
+# Butuh Rust toolchain:
 # curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 
-sudo bash install.sh
+RUST_ACS_FORCE_BUILD=1 sudo -E bash install.sh
 ```
 
 Installer mendeteksi arsitektur (`x86_64`/`aarch64`), menginstal binary ke `/opt/rust-acs`, menyalin profil ke `/opt/rust-acs/profiles`, dan membuat service systemd `rust-acs`.
 
+> Rilis binary prebuilt dibangun otomatis oleh workflow `.github/workflows/release.yml` saat tag `v*` di-push ke GitHub. Asset yang dihasilkan: `rust-acs-linux-x86_64` dan `rust-acs-linux-aarch64` (beserta `.sha256`).
+
 ### Update setelah `git pull`
 
-Asset Web UI di-embed ke dalam binary saat build, jadi setelah menarik perubahan baru binary harus di-build ulang lalu service di-restart:
+Asset Web UI di-embed ke dalam binary saat build, jadi setelah menarik perubahan baru binary harus diperbarui lalu service di-restart:
 
 ```bash
 cd Rust-ACS
@@ -177,7 +207,13 @@ git pull
 sudo bash install.sh
 ```
 
-`install.sh` akan build ulang release dari source terbaru, mengganti binary di `/opt/rust-acs`, dan me-restart service `rust-acs`. Database di `/opt/rust-acs/rust-acs.db` tidak dihapus.
+Secara default `install.sh` memakai binary prebuilt terbaru (atau mengunduhnya bila belum ada); untuk mengubah kode sumber dan build ulang sendiri:
+
+```bash
+RUST_ACS_FORCE_BUILD=1 sudo -E bash install.sh
+```
+
+Installer mengganti binary di `/opt/rust-acs` dan me-restart service `rust-acs`. Database di `/opt/rust-acs/rust-acs.db` tidak dihapus.
 
 > Uji lokal Windows/Linux:
 > ```powershell

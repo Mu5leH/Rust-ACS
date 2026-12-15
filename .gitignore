@@ -6,3 +6,4 @@ custom-logo.*
 /acs_files
 .env
 *.bak*
+dist/rust-acs-linux-*
