@@ -153,6 +153,18 @@ sudo bash install.sh
 
 Installer mendeteksi arsitektur (`x86_64`/`aarch64`), menginstal binary ke `/opt/rust-acs`, menyalin profil ke `/opt/rust-acs/profiles`, dan membuat service systemd `rust-acs`.
 
+### Update setelah `git pull`
+
+Asset Web UI di-embed ke dalam binary saat build, jadi setelah menarik perubahan baru binary harus di-build ulang lalu service di-restart:
+
+```bash
+cd Rust-ACS
+git pull
+sudo bash install.sh
+```
+
+`install.sh` akan build ulang release dari source terbaru, mengganti binary di `/opt/rust-acs`, dan me-restart service `rust-acs`. Database di `/opt/rust-acs/rust-acs.db` tidak dihapus.
+
 > Uji lokal Windows/Linux:
 > ```powershell
 > $env:ADMIN_PORT="3069"; $env:CWMP_PORT="7549"; $env:NBI_PORT="7557"

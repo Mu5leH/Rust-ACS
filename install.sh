@@ -64,7 +64,6 @@ find_binary() {
     "$SCRIPT_DIR/dist/rust-acs-linux-$BIN_ARCH"
     "$SCRIPT_DIR/dist/rust-acs-linux-$ALT_ARCH"
     "$SCRIPT_DIR/dist/rust-acs"
-    "$SCRIPT_DIR/target/release/rust-acs"
   )
   local c
   for c in "${candidates[@]}"; do
@@ -149,7 +148,7 @@ if [ -z "$BIN_SRC" ] && [ -f "$SCRIPT_DIR/Cargo.toml" ]; then
   fi
   [ -x "$CARGO_BIN" ] || die "cargo tidak ditemukan setelah instalasi Rust toolchain."
 
-  log "Binary belum tersedia, build otomatis dari source (release)..."
+  log "Build/update binary dari source (release)..."
   if ! (cd "$SCRIPT_DIR" && if [ -f Cargo.lock ]; then "$CARGO_BIN" build --release --locked; else "$CARGO_BIN" build --release; fi); then
     die "Build release gagal. Pastikan koneksi internet tersedia dan dependensi build terpasang."
   fi
