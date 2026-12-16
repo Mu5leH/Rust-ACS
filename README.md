@@ -102,7 +102,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Auth CWMP opsional**: tanpa autentikasi atau **Basic Auth** (diatur dari Pengaturan).
 - **Summon Instan (Connection Request)**: No-Auth, Basic Auth, dan HTTP Digest (MD5 / SHA-256), fallback kredensial global.
 - **Connection Request otomatis**: kredensial dikelola dari Pengaturan global (default `acs` / `acs123`), dibaca dari ONT saat Inform dan disinkronkan saat Auto-sync aktif.
-- **Anti-fault `9005` otomatis** dan auto-pruning riwayat task (500 terbaru).
+- **Anti-fault `9005` otomatis**: auto-learn subtree `GetParameterValues` dan nama parameter `SetParameterValues` yang ditolak model ONT, lalu melewati parameter tersebut pada request berikutnya. Riwayat task di-prune otomatis (500 terbaru).
 - **Refresh otomatis** modul WAN/Optik, WLAN, LAN, Hosts, Device Info, User Interface saat Inform.
 
 ### 2. GenieACS-Compatible NBI API (`:7557`)
@@ -197,10 +197,10 @@ Installer mendeteksi arsitektur (`x86_64`/`aarch64`), menginstal binary ke `/opt
 
 > Rilis binary prebuilt dibangun otomatis oleh workflow `.github/workflows/release.yml` saat tag `v*` di-push ke GitHub. Asset yang dihasilkan: `rust-acs-linux-x86_64` dan `rust-acs-linux-aarch64` (beserta `.sha256`).
 >
-> Rilis `v0.1.0` juga tersedia di Forgejo: [Forgejo Releases](https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/tag/v0.1.0). Unduh langsung:
+> Rilis `v0.1.1` juga tersedia di Forgejo: [Forgejo Releases](https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/tag/v0.1.1). Unduh langsung:
 > ```bash
-> curl -fLO https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/download/v0.1.0/rust-acs-linux-x86_64
-> curl -fLO https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/download/v0.1.0/rust-acs-linux-aarch64
+> curl -fLO https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/download/v0.1.1/rust-acs-linux-x86_64
+> curl -fLO https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/download/v0.1.1/rust-acs-linux-aarch64
 > ```
 
 ### Update setelah `git pull`

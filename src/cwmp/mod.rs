@@ -193,6 +193,43 @@ fn mark_unsupported_subtrees(db: &Db, device_id: &str, paths: &[String]) {
     let _ = db.save_settings(&items);
 }
 
+fn unsupported_params_key(device_id: &str) -> String {
+    format!("unsupported_set_params::{}", device_id)
+}
+
+/// Parameter names that a specific ONT has rejected with 9005 "Invalid parameter name".
+pub fn get_unsupported_set_params(
+    db: &Db,
+    device_id: &str,
+) -> std::collections::HashSet<String> {
+    let key = unsupported_params_key(device_id);
+    db.get_all_settings()
+        .ok()
+        .and_then(|m| m.get(&key).cloned())
+        .unwrap_or_default()
+        .split('|')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn mark_unsupported_set_params(db: &Db, device_id: &str, names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let mut set = get_unsupported_set_params(db, device_id);
+    for name in names {
+        if !name.trim().is_empty() {
+            set.insert(name.trim().to_string());
+        }
+    }
+    let mut list: Vec<String> = set.into_iter().collect();
+    list.sort();
+    let mut items = HashMap::new();
+    items.insert(unsupported_params_key(device_id), list.join("|"));
+    let _ = db.save_settings(&items);
+}
+
 #[derive(Clone)]
 pub struct CwmpState {
     pub db: Db,
@@ -229,7 +266,7 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
 
     while let Ok(Some(task)) = state.db.pop_next_pending_task(&sess.device_id) {
         let cwmp_id = format!("task-{}", &task.id[..8]);
-        let payload: serde_json::Value =
+        let mut payload: serde_json::Value =
             serde_json::from_str(&task.payload).unwrap_or_default();
 
         let mut task_paths: Vec<String> = Vec::new();
@@ -247,6 +284,8 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
                 xml::build_get_parameter_values(&cwmp_id, &paths)
             }
             "set_params" => {
+                let unsupported = get_unsupported_set_params(&state.db, &sess.device_id);
+                let mut skipped: Vec<String> = Vec::new();
                 let updates: Vec<(String, String, String)> = payload["params"]
                     .as_array()
                     .map(|a| {
@@ -255,11 +294,60 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
                                 let name = item["name"].as_str()?.to_string();
                                 let val = item["value"].as_str().unwrap_or("").to_string();
                                 let t = item["type"].as_str().unwrap_or("xsd:string").to_string();
+                                if unsupported.contains(&name) {
+                                    skipped.push(name);
+                                    return None;
+                                }
                                 Some((name, val, t))
                             })
                             .collect()
                     })
                     .unwrap_or_default();
+
+                if updates.is_empty() {
+                    let result = if skipped.is_empty() {
+                        "Skipped: tidak ada parameter yang bisa dikirim".to_string()
+                    } else {
+                        format!(
+                            "Skipped: parameter dikenal tidak didukung model ONT ini ({})",
+                            skipped.join(", ")
+                        )
+                    };
+                    let _ = state.db.finish_task(&task.id, "done", &result);
+                    continue;
+                }
+
+                if !skipped.is_empty() {
+                    // Keep only the params actually sent so response handling does not
+                    // persist rejected parameters as if they were applied.
+                    let filtered: Vec<serde_json::Value> = updates
+                        .iter()
+                        .map(|(name, value, typ)| {
+                            serde_json::json!({
+                                "name": name,
+                                "value": value,
+                                "type": typ
+                            })
+                        })
+                        .collect();
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.insert("params".to_string(), serde_json::Value::Array(filtered));
+                        obj.insert(
+                            "skipped_params".to_string(),
+                            serde_json::Value::Array(
+                                skipped
+                                    .iter()
+                                    .map(|name| serde_json::Value::String(name.clone()))
+                                    .collect(),
+                            ),
+                        );
+                    }
+                    info!(
+                        "CWMP skip learned unsupported set params on {}: {:?}",
+                        sess.device_id, skipped
+                    );
+                }
+
                 xml::build_set_parameter_values(&cwmp_id, &updates)
             }
             "add_object" => {
@@ -847,41 +935,57 @@ pub async fn cwmp_handler(
             if let Some(sid) = existing_sid {
                 if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
                     if let Some(tid) = sess.active_task_id {
-                        let _ = state.db.finish_task(
-                            &tid,
-                            "done",
-                            &format!("Applied (status={})", status),
-                        );
-                        // If this task was a CR auth sync, persist applied CR username/password on device
-                        let tasks = state.db.list_tasks(Some(&sess.device_id)).unwrap_or_default();
-                        if let Some(t) = tasks.into_iter().find(|x| x.id == tid) {
-                            if t.payload.contains("\"cr_sync\":true") {
+                        let skipped: Vec<String> = sess
+                            .active_task_payload
+                            .as_ref()
+                            .and_then(|pl| pl["skipped_params"].as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let result = if skipped.is_empty() {
+                            format!("Applied (status={})", status)
+                        } else {
+                            format!(
+                                "Applied (status={}) — {} parameter dilewati karena tidak didukung: {}",
+                                status,
+                                skipped.len(),
+                                skipped.join(", ")
+                            )
+                        };
+                        let _ = state.db.finish_task(&tid, "done", &result);
+                        // If this task was a CR auth sync, persist applied CR username/password on device.
+                        // Use the filtered session payload so parameters skipped due to learned
+                        // unsupported names are never persisted as if the ONT accepted them.
+                        if let Some(pl) = sess.active_task_payload.as_ref() {
+                            if pl["cr_sync"].as_bool().unwrap_or(false) {
                                 let mut applied_u = None;
                                 let mut applied_p = None;
-                                if let Ok(pl) = serde_json::from_str::<serde_json::Value>(&t.payload) {
-                                    if let Some(arr) = pl["params"].as_array() {
-                                        for item in arr {
-                                            let n = item["name"].as_str().unwrap_or("");
-                                            let v = item["value"].as_str().unwrap_or("");
-                                            if n.ends_with(".ConnectionRequestUsername") {
-                                                applied_u = Some(v.to_string());
-                                            } else if n.ends_with(".ConnectionRequestPassword") {
-                                                applied_p = Some(v.to_string());
-                                            }
+                                if let Some(arr) = pl["params"].as_array() {
+                                    for item in arr {
+                                        let n = item["name"].as_str().unwrap_or("");
+                                        let v = item["value"].as_str().unwrap_or("");
+                                        if n.ends_with(".ConnectionRequestUsername") {
+                                            applied_u = Some(v.to_string());
+                                        } else if n.ends_with(".ConnectionRequestPassword") {
+                                            applied_p = Some(v.to_string());
                                         }
                                     }
                                 }
-                                let settings = state.db.get_all_settings().unwrap_or_default();
-                                let cr_u = applied_u.unwrap_or_else(|| {
-                                    settings.get("cr_username").filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| "acs".into())
-                                });
-                                let cr_p = applied_p.unwrap_or_else(|| {
-                                    settings.get("cr_password").filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| "acs123".into())
-                                });
-                                if let Ok(Some(mut dev)) = state.db.get_device(&sess.device_id) {
-                                    dev.connection_request_user = cr_u;
-                                    dev.connection_request_pass = cr_p;
-                                    let _ = state.db.upsert_device_inform(&dev, &HashMap::new());
+                                match (applied_u, applied_p) {
+                                    (Some(cr_u), Some(cr_p)) => {
+                                        if let Ok(Some(mut dev)) = state.db.get_device(&sess.device_id) {
+                                            dev.connection_request_user = cr_u;
+                                            dev.connection_request_pass = cr_p;
+                                            let _ = state.db.upsert_device_inform(&dev, &HashMap::new());
+                                        }
+                                    }
+                                    _ => warn!(
+                                        "CWMP skip CR credential persist on {}: username/password tidak lengkap",
+                                        sess.device_id
+                                    ),
                                 }
                             }
                         }
@@ -1111,10 +1215,89 @@ pub async fn cwmp_handler(
                             sess.device_id, sess.active_task_paths
                         );
                     } else {
+                        // SetParameterValues can reject individual parameters with
+                        // 9005 "Invalid parameter name". Learn those names per device
+                        // and retry only the parameters that are still valid.
+                        let param_faults = xml::parse_set_parameter_faults(&body);
+                        let mut invalid_names: Vec<String> = param_faults
+                            .iter()
+                            .filter(|pf| pf.code.trim() == "9005" && !pf.name.trim().is_empty())
+                            .map(|pf| pf.name.trim().to_string())
+                            .collect();
+                        invalid_names.sort();
+                        invalid_names.dedup();
+
+                        let mut remaining: Vec<serde_json::Value> = Vec::new();
+                        if !invalid_names.is_empty() {
+                            mark_unsupported_set_params(&state.db, &sess.device_id, &invalid_names);
+                            if sess.active_task_type.as_deref() == Some("set_params") {
+                                if let Some(ref pl) = sess.active_task_payload {
+                                    if let Some(arr) = pl["params"].as_array() {
+                                        remaining = arr
+                                            .iter()
+                                            .filter(|item| {
+                                                let name = item["name"].as_str().unwrap_or("");
+                                                !invalid_names.iter().any(|bad| bad == name)
+                                            })
+                                            .cloned()
+                                            .collect();
+                                    }
+                                }
+                            }
+                            info!(
+                                "CWMP learn unsupported set params on {}: {:?}",
+                                sess.device_id, invalid_names
+                            );
+                        }
+
                         if let Some(tid) = sess.active_task_id {
-                            let _ = state.db.finish_task(&tid, "failed", &format!("{}: {}", code, message));
+                            let result = if invalid_names.is_empty() {
+                                format!("{}: {}", code, message)
+                            } else {
+                                format!(
+                                    "{}: {} (parameter tidak didukung: {})",
+                                    code,
+                                    message,
+                                    invalid_names.join(", ")
+                                )
+                            };
+                            let _ = state.db.finish_task(&tid, "failed", &result);
                         }
                         let _ = state.db.record_fault(&sess.device_id, "cwmp", &code, &message, &body);
+
+                        if !remaining.is_empty() {
+                            let mut retry = sess
+                                .active_task_payload
+                                .clone()
+                                .unwrap_or_else(|| serde_json::json!({}));
+                            if let Some(obj) = retry.as_object_mut() {
+                                obj.insert(
+                                    "params".to_string(),
+                                    serde_json::Value::Array(remaining.clone()),
+                                );
+                                obj.remove("skipped_params");
+                                let has_cr_user = remaining.iter().any(|item| {
+                                    item["name"]
+                                        .as_str()
+                                        .map(|n| n.ends_with(".ConnectionRequestUsername"))
+                                        .unwrap_or(false)
+                                });
+                                let has_cr_pass = remaining.iter().any(|item| {
+                                    item["name"]
+                                        .as_str()
+                                        .map(|n| n.ends_with(".ConnectionRequestPassword"))
+                                        .unwrap_or(false)
+                                });
+                                if !(has_cr_user && has_cr_pass) {
+                                    obj.remove("cr_sync");
+                                }
+                            }
+                            let _ = state.db.enqueue_task(&sess.device_id, "set_params", &retry);
+                            info!(
+                                "CWMP retry set_params without learned unsupported params on {}",
+                                sess.device_id
+                            );
+                        }
                     }
                 }
                 return dispatch_next_or_close(&state, &sid);

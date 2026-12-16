@@ -208,6 +208,73 @@ pub fn parse_cwmp_xml(xml: &str) -> CwmpMessage {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ParameterFault {
+    pub name: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// Parse per-parameter faults inside `<SetParameterValuesFault>` blocks.
+/// Returns one entry per rejected parameter so the ACS can learn which
+/// parameter names are unsupported by a specific ONT.
+pub fn parse_set_parameter_faults(xml: &str) -> Vec<ParameterFault> {
+    let mut reader = Reader::from_str(xml.trim());
+    reader.config_mut().trim_text(true);
+
+    let mut stack: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    let mut in_spv = false;
+    let mut current = ParameterFault::default();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let loc = local_name(e.name().as_ref());
+                if loc == "SetParameterValuesFault" {
+                    in_spv = true;
+                    current = ParameterFault::default();
+                }
+                stack.push(loc);
+            }
+            Ok(Event::End(e)) => {
+                let loc = local_name(e.name().as_ref());
+                if loc == "SetParameterValuesFault" && in_spv {
+                    if !current.name.is_empty() || !current.code.is_empty() || !current.message.is_empty() {
+                        out.push(current.clone());
+                    }
+                    in_spv = false;
+                }
+                stack.pop();
+            }
+            Ok(Event::Text(e)) => {
+                if !in_spv {
+                    continue;
+                }
+                let text = e
+                    .xml10_content()
+                    .ok()
+                    .and_then(|c| quick_xml::escape::unescape(c.as_ref()).ok().map(|s| s.into_owned()))
+                    .unwrap_or_default();
+                if text.trim().is_empty() {
+                    continue;
+                }
+                match stack.last().map(|s| s.as_str()).unwrap_or("") {
+                    "ParameterName" => current.name = text.trim().to_string(),
+                    "FaultCode" => current.code = text.trim().to_string(),
+                    "FaultString" => current.message = text.trim().to_string(),
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+
+    out
+}
+
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -385,4 +452,37 @@ pub fn build_factory_reset(cwmp_id: &str) -> String {
 </soap-env:Envelope>"#,
         xml_escape(cwmp_id)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_set_parameter_value_faults() {
+        let xml = r#"<SOAP-ENV:Envelope><SOAP-ENV:Body><SOAP-ENV:Fault><detail><cwmp:Fault>
+            <FaultCode>9003</FaultCode>
+            <FaultString>Invalid arguments</FaultString>
+            <SetParameterValuesFault>
+                <ParameterName>InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.X_HW_WPAKey</ParameterName>
+                <FaultCode>9005</FaultCode>
+                <FaultString>Invalid parameter name</FaultString>
+            </SetParameterValuesFault>
+            <SetParameterValuesFault>
+                <ParameterName>InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.</ParameterName>
+                <FaultCode>9002</FaultCode>
+                <FaultString>Internal error</FaultString>
+            </SetParameterValuesFault>
+        </cwmp:Fault></detail></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>"#;
+
+        let faults = parse_set_parameter_faults(xml);
+        assert_eq!(faults.len(), 2);
+        assert_eq!(
+            faults[0].name,
+            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.X_HW_WPAKey"
+        );
+        assert_eq!(faults[0].code, "9005");
+        assert_eq!(faults[0].message, "Invalid parameter name");
+        assert_eq!(faults[1].code, "9002");
+    }
 }
