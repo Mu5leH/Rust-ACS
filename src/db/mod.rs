@@ -413,8 +413,30 @@ impl Db {
         dev: &DeviceRecord,
         param_map: &HashMap<String, (String, String)>,
     ) -> Result<()> {
+        self.upsert_device_inform_with_prune(dev, param_map, &[])
+    }
+
+    /// Upsert device + parameters in one transaction, first removing cached
+    /// parameters under refreshed subtrees that the CPE no longer returned
+    /// (e.g. disconnected WiFi clients / removed DHCP hosts).
+    pub fn upsert_device_inform_with_prune(
+        &self,
+        dev: &DeviceRecord,
+        param_map: &HashMap<String, (String, String)>,
+        prune_prefixes: &[String],
+    ) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        for prefix in prune_prefixes {
+            let p = prefix.trim();
+            if !p.is_empty() {
+                tx.execute(
+                    "DELETE FROM device_parameters
+                     WHERE device_id = ?1 AND substr(path, 1, length(?2)) = ?2",
+                    params![dev.id, p],
+                )?;
+            }
+        }
         let now = if dev.last_inform.is_empty() {
             now_rfc3339()
         } else {
@@ -463,7 +485,7 @@ impl Db {
                 pppoe_ip = COALESCE(NULLIF(excluded.pppoe_ip, ''), devices.pppoe_ip),
                 wan_mac = COALESCE(NULLIF(excluded.wan_mac, ''), devices.wan_mac),
                 vlan_id = COALESCE(NULLIF(excluded.vlan_id, ''), devices.vlan_id),
-                active_devices = CASE WHEN excluded.active_devices > 0 THEN excluded.active_devices ELSE devices.active_devices END,
+                active_devices = excluded.active_devices,
                 uptime_seconds = CASE WHEN excluded.uptime_seconds > 0 THEN excluded.uptime_seconds ELSE devices.uptime_seconds END,
                 updated_at = excluded.updated_at"#,
             params![
@@ -1324,5 +1346,99 @@ impl Db {
             vendors,
             critical_devices,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_device(id: &str) -> DeviceRecord {
+        DeviceRecord {
+            id: id.to_string(),
+            oui: "949869".into(),
+            manufacturer: "ZTE".into(),
+            product_class: "F670L".into(),
+            model_name: "F670L".into(),
+            serial_number: "TEST".into(),
+            software_version: String::new(),
+            hardware_version: String::new(),
+            data_model: "TR-098".into(),
+            vendor_profile: "zte".into(),
+            connection_request_url: String::new(),
+            connection_request_user: String::new(),
+            connection_request_pass: String::new(),
+            ip_address: String::new(),
+            last_inform: String::new(),
+            inform_events: String::new(),
+            tags: vec![],
+            rx_power: None,
+            tx_power: None,
+            temperature: None,
+            pon_mode: String::new(),
+            wlan_ssid: String::new(),
+            wlan_password: String::new(),
+            pppoe_username: String::new(),
+            pppoe_ip: String::new(),
+            wan_mac: String::new(),
+            vlan_id: String::new(),
+            active_devices: 0,
+            uptime_seconds: 0,
+        }
+    }
+
+    #[test]
+    fn prune_refreshed_subtree_removes_stale_clients_and_allows_zero() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        let mut dev = sample_device("dev-zte");
+        dev.active_devices = 7;
+
+        let mut initial = HashMap::new();
+        initial.insert(
+            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.AssociatedDevice.48.MACAddress".to_string(),
+            ("c6:8c:96:6c:ec:32".to_string(), "xsd:string".to_string()),
+        );
+        initial.insert(
+            "InternetGatewayDevice.LANDevice.1.Hosts.Host.52.IPAddress".to_string(),
+            ("192.168.8.104".to_string(), "xsd:string".to_string()),
+        );
+        initial.insert(
+            "InternetGatewayDevice.DeviceInfo.UpTime".to_string(),
+            ("123".to_string(), "xsd:unsignedInt".to_string()),
+        );
+        db.upsert_device_inform(&dev, &initial).unwrap();
+
+        let mut refreshed = HashMap::new();
+        refreshed.insert(
+            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.AssociatedDevice.43.MACAddress".to_string(),
+            ("66:2d:ef:52:74:7b".to_string(), "xsd:string".to_string()),
+        );
+        refreshed.insert(
+            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.TotalAssociations".to_string(),
+            ("1".to_string(), "xsd:unsignedInt".to_string()),
+        );
+        dev.active_devices = 0;
+        let prefixes = vec!["InternetGatewayDevice.LANDevice.1.WLANConfiguration.".to_string()];
+        db.upsert_device_inform_with_prune(&dev, &refreshed, &prefixes)
+            .unwrap();
+
+        let params = db.get_device_params_map("dev-zte").unwrap();
+        assert!(!params.contains_key(
+            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.AssociatedDevice.48.MACAddress"
+        ));
+        assert!(params.contains_key(
+            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.AssociatedDevice.43.MACAddress"
+        ));
+        assert!(params.contains_key(
+            "InternetGatewayDevice.LANDevice.1.Hosts.Host.52.IPAddress"
+        ));
+        assert!(params.contains_key("InternetGatewayDevice.DeviceInfo.UpTime"));
+        assert_eq!(db.get_device("dev-zte").unwrap().unwrap().active_devices, 0);
+        let _ = std::fs::remove_file(path);
     }
 }

@@ -511,6 +511,17 @@ pub async fn cwmp_handler(
             let tel = state
                 .vendor
                 .extract_telemetry(&oui, &inf.manufacturer, &model_name, &merged);
+            let existing_device = state.db.get_device(&device_id).ok().flatten();
+            let prev_active_devices = existing_device
+                .as_ref()
+                .map(|d| d.active_devices)
+                .unwrap_or(0);
+            let has_client_telemetry = merged.keys().any(|k| {
+                k.contains("TotalAssociations")
+                    || k.contains(".AssociatedDevice.")
+                    || k.contains(".Hosts.Host.")
+                    || k.contains("HostNumberOfEntries")
+            });
 
             let ip_addr = conn_url
                 .strip_prefix("http://")
@@ -548,11 +559,15 @@ pub async fn cwmp_handler(
                 pppoe_ip: tel.pppoe_ip,
                 wan_mac: tel.wan_mac,
                 vlan_id: tel.vlan_id,
-                active_devices: tel.active_devices,
+                active_devices: if has_client_telemetry {
+                    tel.active_devices
+                } else {
+                    prev_active_devices
+                },
                 uptime_seconds: tel.uptime_seconds,
             };
 
-            let is_new = state.db.get_device(&device_id).ok().flatten().is_none();
+            let is_new = existing_device.is_none();
             if let Err(e) = state.db.upsert_device_inform(&record, &inf.params) {
                 warn!("DB upsert_device_inform error: {}", e);
             }
@@ -880,10 +895,21 @@ pub async fn cwmp_handler(
                         );
                     }
                     if let Ok(Some(mut dev)) = state.db.get_device(&sess.device_id) {
+                        let prune_prefixes: Vec<String> = sess
+                            .active_task_paths
+                            .iter()
+                            .map(|p| p.trim().to_string())
+                            .filter(|p| !p.is_empty() && p.ends_with('.'))
+                            .collect();
                         let mut merged = state
                             .db
                             .get_device_params_map(&sess.device_id)
                             .unwrap_or_default();
+                        if !prune_prefixes.is_empty() {
+                            merged.retain(|k, _| {
+                                !prune_prefixes.iter().any(|p| k.starts_with(p.as_str()))
+                            });
+                        }
                         for (k, (v, _)) in &params {
                             merged.insert(k.clone(), v.clone());
                         }
@@ -921,9 +947,24 @@ pub async fn cwmp_handler(
                         if !tel.pppoe_ip.is_empty() { dev.pppoe_ip = tel.pppoe_ip; }
                         if !tel.wan_mac.is_empty() { dev.wan_mac = tel.wan_mac; }
                         if !tel.vlan_id.is_empty() { dev.vlan_id = tel.vlan_id; }
-                        if tel.active_devices > 0 { dev.active_devices = tel.active_devices; }
+                        let refreshes_clients = sess.active_task_paths.iter().any(|p| {
+                            p.contains("WLANConfiguration")
+                                || p.contains(".Hosts.")
+                                || p.starts_with("Device.WiFi.")
+                                || p.starts_with("Device.Hosts.")
+                        }) || params.keys().any(|k| {
+                            k.contains("TotalAssociations")
+                                || k.contains(".AssociatedDevice.")
+                                || k.contains(".Hosts.Host.")
+                                || k.contains("HostNumberOfEntries")
+                        });
+                        if refreshes_clients {
+                            dev.active_devices = tel.active_devices;
+                        }
                         if tel.uptime_seconds > 0 { dev.uptime_seconds = tel.uptime_seconds; }
-                        let _ = state.db.upsert_device_inform(&dev, &params);
+                        let _ = state
+                            .db
+                            .upsert_device_inform_with_prune(&dev, &params, &prune_prefixes);
                     }
                 }
                 return dispatch_next_or_close(&state, &sid);
