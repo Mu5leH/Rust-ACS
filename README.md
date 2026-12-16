@@ -17,6 +17,31 @@
 
 ---
 
+## 📚 Daftar Isi
+
+- [Tentang Aplikasi](#tentang-aplikasi)
+- [Kredit & Atribusi](#kredit-atribusi)
+- [Preview Tampilan](#preview-tampilan)
+- [Fitur Lengkap](#fitur-lengkap)
+  - [Core TR-069 / CWMP Engine](#fitur-cwmp)
+  - [GenieACS-Compatible NBI API](#fitur-nbi)
+  - [Dashboard & UI Modern](#fitur-dashboard-ui)
+  - [Pengaturan Lengkap](#fitur-pengaturan)
+  - [Database & Performa](#fitur-database)
+- [Daftar Port Default](#daftar-port-default)
+- [Cara Install](#cara-install)
+  - [Opsi 1 — Binary prebuilt](#opsi-prebuilt)
+  - [Opsi 2 — Build dari source](#opsi-source)
+  - [Update setelah `git pull`](#update-setelah-git-pull)
+- [Manajemen Service & Backup](#manajemen-service-backup)
+  - [Service gagal start](#service-gagal-start)
+- [Contoh Akses NBI API](#contoh-nbi-api)
+- [Keamanan](#keamanan)
+- [URL Halaman Admin](#url-halaman-admin)
+
+---
+
+<a id="tentang-aplikasi"></a>
 ## 📖 Tentang Aplikasi
 
 **Rust-ACS** adalah aplikasi **Auto Configuration Server (ACS)** berbasis protokol **TR-069 / CWMP** dengan **seluruh backend ditulis dari nol dalam bahasa Rust** — tanpa Node.js, tanpa Python, dan tanpa MongoDB. Dashboard Web UI-nya adalah **HTML/CSS/JavaScript vanilla** (tanpa framework, tanpa `npm`, tanpa build step) yang di-embed ke dalam binary saat kompilasi.
@@ -36,6 +61,7 @@ Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Das
 
 ---
 
+<a id="kredit-atribusi"></a>
 ## 🙏 Kredit & Atribusi
 
 Project **Rust-ACS** ini adalah **fork dan edit dari TR069-RUST** yang dibuat pertama kali oleh **Alijaya**:
@@ -58,6 +84,7 @@ Terima kasih kepada **Alijaya** atas kontribusi dan fondasi awal project ini.
 
 ---
 
+<a id="preview-tampilan"></a>
 ## 📸 Preview Tampilan
 
 Tampilan **sidebar + topbar**, mode **Dark / Light (aksen coffee)**, responsif mobile, URL persistent, dan *live auto-refresh* 15 detik.
@@ -94,8 +121,10 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 
 ---
 
+<a id="fitur-lengkap"></a>
 ## ✨ Fitur Lengkap
 
+<a id="fitur-cwmp"></a>
 ### 1. Core TR-069 / CWMP Engine (`:7547`)
 - Mendukung **TR-098 (`InternetGatewayDevice.`)** dan **TR-181 (`Device.`)**.
 - RPC lengkap: `Inform`, `GetParameterValues`, `SetParameterValues`, `AddObject`, `DeleteObject`, `Reboot`, `FactoryReset`, `Download` (Push Firmware).
@@ -105,6 +134,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Anti-fault `9005` otomatis**: auto-learn subtree `GetParameterValues` dan nama parameter `SetParameterValues` yang ditolak model ONT, lalu melewati parameter tersebut pada request berikutnya. Riwayat task di-prune otomatis (500 terbaru).
 - **Refresh otomatis** modul WAN/Optik, WLAN, LAN, Hosts, Device Info, User Interface saat Inform.
 
+<a id="fitur-nbi"></a>
 ### 2. GenieACS-Compatible NBI API (`:7557`)
 - Endpoint: `/devices`, `/devices/{id}`, `/devices/{id}/tasks`, `/devices/{id}/tags/{tag}`, `/presets`, `/provisions`, `/virtual_parameters`, `/files`, `/tasks`, `/faults`.
 - Query style GenieACS: `$or`, `$and`, `$nor`, `$regex`/regex literal, `$gt/$gte/$lt/$lte`, `$ne/$in/$nin/$exists`, projection metadata & parameter.
@@ -112,6 +142,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Auth NBI opsional**: tanpa autentikasi atau **Basic Auth** (diatur dari Pengaturan); cocok untuk integrasi aplikasi/klien NBI eksternal.
 - Kompatibel dengan klien GenieACS NBI eksternal (query search/filter, detail perangkat, edit WiFi/WAN, lookup pelanggan).
 
+<a id="fitur-dashboard-ui"></a>
 ### 3. Dashboard & UI Modern
 - Layout **sidebar + topbar**, **Dark / Light Mode** (light mode aksen coffee), mobile drawer.
 - **URL persistent**: `/dashboard`, `/devices`, `/devices/<id>?tab=wan`, `/faults`, `/acs?tab=tasks`, `/settings`, `/import`, `/profiles`; refresh tetap di halaman yang sama, Back/Forward browser berfungsi.
@@ -125,6 +156,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Diagnostik**: Ping dari ONT, Full Scan root, NTP/Time.
 - **Tasks & Semua parameter** dengan pencarian/filter.
 
+<a id="fitur-pengaturan"></a>
 ### 4. Pengaturan Lengkap
 - **Auto-refresh & Periodic Inform global**, pilihan modul refresh.
 - **Ambang redaman optik** manual (`Optimal > Baik > Kritis`).
@@ -135,6 +167,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Bulk provisioning tanpa script**: ubah URL ACS massal, ganti SuperUser Web GUI massal, atur Periodic Inform global, Auto-Set NTP.
 - **Vendor Profiles** bawaan untuk ZTE, Huawei, FiberHome, Nokia, CIOT/ZICG/RTEG/CMCC, VSOL, CDATA, Raisecom, BDCOM, Tenda, TP-Link, Netlink, Hioso, dll.
 
+<a id="fitur-database"></a>
 ### 5. Database & Performa
 - SQLite WAL + connection pool (`DB_POOL_SIZE`, default 6), `busy_timeout`, `synchronous=NORMAL`, cache & temp store tuning.
 - Index untuk `last_inform`, `rx_power`, `manufacturer`, `vendor_profile`, `tasks(created_at)`, `faults(created_at)`.
@@ -143,6 +176,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 
 ---
 
+<a id="daftar-port-default"></a>
 ## 🔌 Daftar Port Default
 
 | Port | Layanan | Keterangan |
@@ -153,8 +187,10 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 
 ---
 
+<a id="cara-install"></a>
 ## 🚀 Cara Install
 
+<a id="opsi-prebuilt"></a>
 ### Opsi 1 — Binary prebuilt (tanpa build)
 
 Installer otomatis mengunduh binary siap pakai sesuai arsitektur (`x86_64`/`aarch64`) dari GitHub Releases / Forgejo Releases. Jika binary prebuilt belum/tidak tersedia, installer otomatis fallback build dari source.
@@ -181,6 +217,7 @@ Variabel opsional installer:
 - `RUST_ACS_RELEASE_BASE=<url>` — ganti base URL release (default coba GitHub lalu Forgejo).
 - `RUST_ACS_FORCE_BUILD=1 sudo -E bash install.sh` — paksa build dari source (mis. setelah mengubah kode).
 
+<a id="opsi-source"></a>
 ### Opsi 2 — Build dari source
 
 ```bash
@@ -203,6 +240,7 @@ Installer mendeteksi arsitektur (`x86_64`/`aarch64`), menginstal binary ke `/opt
 > curl -fLO https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/download/v0.1.1/rust-acs-linux-aarch64
 > ```
 
+<a id="update-setelah-git-pull"></a>
 ### Update setelah `git pull`
 
 Asset Web UI di-embed ke dalam binary saat build, jadi setelah menarik perubahan baru binary harus diperbarui lalu service di-restart:
@@ -236,6 +274,7 @@ Selain itu installer sekarang:
 
 ---
 
+<a id="manajemen-service-backup"></a>
 ## ⚙️ Manajemen Service & Backup
 
 ```bash
@@ -250,6 +289,7 @@ sqlite3 /opt/rust-acs/rust-acs.db ".backup '/root/backup-rust-acs-$(date +%F).db
 /opt/rust-acs/rust-acs --version
 ```
 
+<a id="service-gagal-start"></a>
 ### Service gagal start (`status=1/FAILURE`)
 
 Exit code 1 berarti `main()` mengembalikan `Err`, dan baris penyebabnya selalu diawali `Error:`:
@@ -274,6 +314,7 @@ Penyebab umum:
 
 ---
 
+<a id="contoh-nbi-api"></a>
 ## 🔗 Contoh Akses NBI API (`:7557`)
 
 Jika autentikasi NBI **nonaktif**, tanpa header auth:
@@ -299,6 +340,7 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 
 ---
 
+<a id="keamanan"></a>
 ## 🔐 Keamanan
 
 - Login admin aktif secara default (`admin` / `admin123`) — **wajib diganti** sebelum diekspos ke publik.
@@ -311,6 +353,7 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 
 ---
 
+<a id="url-halaman-admin"></a>
 ## 🗺️ URL Halaman Admin
 
 | URL | Halaman |
