@@ -2,7 +2,7 @@
 
 <img src="dist/logo-rust-acs.svg" alt="Rust-ACS Logo" width="110" />
 
-# ⚡ Rust-ACS (`rust-acs`)
+# ⚡ Rust-ACS
 
 **Server ACS TR-069 / CWMP Single-Binary Berbasis Rust — Pengganti GenieACS Super Ringan untuk ISP & RT/RW Net Indonesia**
 
