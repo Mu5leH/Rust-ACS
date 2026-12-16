@@ -196,6 +196,12 @@ RUST_ACS_FORCE_BUILD=1 sudo -E bash install.sh
 Installer mendeteksi arsitektur (`x86_64`/`aarch64`), menginstal binary ke `/opt/rust-acs`, menyalin profil ke `/opt/rust-acs/profiles`, dan membuat service systemd `rust-acs`.
 
 > Rilis binary prebuilt dibangun otomatis oleh workflow `.github/workflows/release.yml` saat tag `v*` di-push ke GitHub. Asset yang dihasilkan: `rust-acs-linux-x86_64` dan `rust-acs-linux-aarch64` (beserta `.sha256`).
+>
+> Rilis `v0.1.0` juga tersedia di Forgejo: [Forgejo Releases](https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/tag/v0.1.0). Unduh langsung:
+> ```bash
+> curl -fLO https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/download/v0.1.0/rust-acs-linux-x86_64
+> curl -fLO https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/download/v0.1.0/rust-acs-linux-aarch64
+> ```
 
 ### Update setelah `git pull`
 

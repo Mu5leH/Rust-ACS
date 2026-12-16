@@ -139,10 +139,24 @@ install_rust_toolchain() {
     CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" sh -s -- -y --profile minimal --default-toolchain stable
 }
 
+forgejo_latest_asset_url() {
+  local base="https://forgejo.fajriyandi.com/Yandi/Rust-ACS"
+  local final tag
+
+  command -v curl >/dev/null 2>&1 || return 1
+  final="$(curl -fsSIL -o /dev/null -w '%{url_effective}' "$base/releases/latest" 2>/dev/null || true)"
+  case "$final" in
+    */releases/tag/*)
+      tag="${final##*/}"
+      [ -n "$tag" ] && echo "$base/releases/download/$tag/rust-acs-linux-$BIN_ARCH"
+      ;;
+  esac
+}
+
 download_prebuilt() {
   local asset="rust-acs-linux-$BIN_ARCH"
   local out="$TMP_DIR/$asset"
-  local urls=()
+  local urls=() forgejo_url
 
   if [ -n "${RUST_ACS_BIN_URL:-}" ]; then
     urls+=("$RUST_ACS_BIN_URL")
@@ -150,7 +164,8 @@ download_prebuilt() {
     urls+=("${RUST_ACS_RELEASE_BASE%/}/$asset")
   else
     urls+=("https://github.com/fajriyandi/Rust-ACS/releases/latest/download/$asset")
-    urls+=("https://forgejo.fajriyandi.com/Yandi/Rust-ACS/releases/latest/download/$asset")
+    forgejo_url="$(forgejo_latest_asset_url || true)"
+    [ -n "$forgejo_url" ] && urls+=("$forgejo_url")
   fi
 
   if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
