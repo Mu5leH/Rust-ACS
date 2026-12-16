@@ -119,7 +119,8 @@ fn open_connection(path: &str) -> Result<Connection> {
          PRAGMA foreign_keys = ON;
          PRAGMA synchronous = NORMAL;
          PRAGMA cache_size = -2048;
-         PRAGMA temp_store = MEMORY;",
+         PRAGMA temp_store = MEMORY;
+         PRAGMA journal_size_limit = 67108864;",
     )?;
     Ok(conn)
 }
@@ -429,11 +430,28 @@ impl Db {
         let tx = conn.transaction()?;
         for prefix in prune_prefixes {
             let p = prefix.trim();
-            if !p.is_empty() {
-                tx.execute(
-                    "DELETE FROM device_parameters
+            if p.is_empty() {
+                continue;
+            }
+            let stale: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT path FROM device_parameters
                      WHERE device_id = ?1 AND substr(path, 1, length(?2)) = ?2",
-                    params![dev.id, p],
+                )?;
+                let rows = stmt.query_map(params![dev.id, p], |r| r.get::<_, String>(0))?;
+                let mut out = Vec::new();
+                for row in rows {
+                    let path = row?;
+                    if !param_map.contains_key(&path) {
+                        out.push(path);
+                    }
+                }
+                out
+            };
+            for path in stale {
+                tx.execute(
+                    "DELETE FROM device_parameters WHERE device_id = ?1 AND path = ?2",
+                    params![dev.id, path],
                 )?;
             }
         }
@@ -505,7 +523,9 @@ impl Db {
                  ON CONFLICT(device_id, path) DO UPDATE SET
                    value = excluded.value,
                    param_type = excluded.param_type,
-                   updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at
+                 WHERE device_parameters.value != excluded.value
+                    OR device_parameters.param_type != excluded.param_type",
             )?;
             let upd = now_rfc3339();
             for (path, (val, ptype)) in param_map {
@@ -788,6 +808,14 @@ impl Db {
             params![device_id, prefix],
         )?;
         Ok(deleted)
+    }
+
+    pub fn checkpoint_wal(&self) -> Result<(i64, i64, i64)> {
+        let conn = self.conn();
+        let result = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(result)
     }
 
     pub fn update_device_cr_creds(&self, device_id: &str, user: &str, pass: &str) -> Result<()> {

@@ -340,6 +340,27 @@ check_ports_free() {
   [ "$busy" -eq 0 ] || die "Port masih terpakai. Hentikan proses di atas lalu jalankan ulang installer."
 }
 
+checkpoint_db_wal() {
+  local db="$INSTALL_DIR/rust-acs.db"
+  local wal="$db-wal"
+  [ -f "$db" ] || return 0
+  [ -f "$wal" ] || return 0
+
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    log "PERINGATAN: sqlite3 tidak tersedia; WAL DB tidak bisa di-checkpoint sebelum upgrade." >&2
+    return 0
+  fi
+
+  local before_kb after_kb
+  before_kb="$(du -k "$wal" 2>/dev/null | awk '{print $1}' || echo 0)"
+  if sqlite3 "$db" "PRAGMA busy_timeout=5000; PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null 2>&1; then
+    after_kb="$(du -k "$wal" 2>/dev/null | awk '{print $1}' || echo 0)"
+    log "Checkpoint WAL DB: ${before_kb:-0} KB -> ${after_kb:-0} KB"
+  else
+    log "PERINGATAN: checkpoint WAL gagal (DB tetap dibackup via sqlite3 .backup)." >&2
+  fi
+}
+
 backup_db() {
   local db="$INSTALL_DIR/rust-acs.db"
   [ -f "$db" ] || return 0
@@ -416,6 +437,7 @@ log "Menggunakan binary: $BIN_SRC"
 stop_service_if_active
 preflight_checks
 check_ports_free
+checkpoint_db_wal
 backup_db
 
 install -m 0755 "$BIN_SRC" "$INSTALL_DIR/rust-acs"

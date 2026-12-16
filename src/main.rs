@@ -87,6 +87,22 @@ async fn main() -> anyhow::Result<()> {
     let admin_listener = tokio::net::TcpListener::bind(admin_addr).await?;
     let nbi_listener = tokio::net::TcpListener::bind(nbi_addr).await?;
 
+    // Keep SQLite WAL bounded under heavy CWMP write bursts (checkpoint can
+    // otherwise starve while many ONTs are reporting concurrently).
+    let checkpoint_db = database.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            let db = checkpoint_db.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = db.checkpoint_wal();
+            })
+            .await;
+        }
+    });
+
     info!("⚡ Rust-ACS (Pure Rust) v{} started!", env!("CARGO_PKG_VERSION"));
     info!("   ├─ CWMP / TR-069 Server : http://0.0.0.0:{}", cwmp_port);
     info!("   ├─ GenieACS NBI API     : http://0.0.0.0:{}", nbi_port);
