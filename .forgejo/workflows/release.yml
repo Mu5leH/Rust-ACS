@@ -53,7 +53,7 @@ jobs:
         uses: https://code.forgejo.org/actions/forgejo-release@v2.13.4
         with:
           direction: upload
-          url: https://forgejo.fajriyandi.com
+          url: http://127.0.0.1:3000
           repo: Yandi/Rust-ACS
           token: ${{ forgejo.token }}
           tag: ${{ forgejo.ref_name }}
