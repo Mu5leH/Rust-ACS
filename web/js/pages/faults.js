@@ -4,19 +4,88 @@ import { renderPagination } from '../core/pagination.js';
 import { state } from '../core/state.js';
 import { esc } from '../core/utils.js';
 
+function decodeXmlEntities(value) {
+  return String(value || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function tagContent(xml, tag) {
+  const match = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i').exec(xml || '');
+  if (!match) return '';
+  return decodeXmlEntities(match[1].replace(/<[^>]+>/g, '')).trim();
+}
+
+function parseFaultDetail(detail) {
+  const xml = String(detail || '');
+  const entries = [];
+  const blockRe = /<SetParameterValuesFault\b[^>]*>([\s\S]*?)<\/SetParameterValuesFault>/gi;
+  let match;
+  while ((match = blockRe.exec(xml))) {
+    const block = match[1];
+    const name = tagContent(block, 'ParameterName');
+    const code = tagContent(block, 'FaultCode');
+    const message = tagContent(block, 'FaultString');
+    if (name || code || message) entries.push({ name, code, message });
+  }
+  return entries;
+}
+
+function renderFaultParams(entries) {
+  if (!entries.length) return '';
+  const seen = new Set();
+  const rows = [];
+  for (const entry of entries) {
+    const name = (entry.name || '').trim();
+    const key = `${name}|${entry.code}|${entry.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const label = name || 'ParameterName kosong (perangkat tidak menyebutkan nama parameter)';
+    rows.push(`
+      <div class="fault-param">
+        <code>${esc(label)}</code>
+        ${entry.code ? `<span class="tag tag-off">${esc(entry.code)}</span>` : ''}
+        ${entry.message ? `<span class="muted fs-115">${esc(entry.message)}</span>` : ''}
+      </div>`);
+  }
+  return `<div class="fault-param-list">${rows.join('')}</div>`;
+}
+
+function renderFaultDetail(detail, hasParams) {
+  const raw = String(detail || '').trim();
+  if (!raw) return '';
+  const pretty = raw.includes('<')
+    ? raw.replace(/\r\n/g, '\n').replace(/>\s*</g, '>\n<')
+    : raw;
+  const summary = hasParams ? 'Lihat detail fault XML' : 'Lihat detail';
+  return `<details class="fault-detail"><summary>${summary}</summary><pre>${esc(pretty)}</pre></details>`;
+}
+
 export async function renderFaults(view) {
   const pageData = await api(`/api/faults?page=${state.faultPage}&limit=${state.faultLimit}`);
   const list = pageData.items || [];
   const total = pageData.total || 0;
   state.faultPage = pageData.page || 1;
 
-  const rows = list.map((fault) => `
+  const rows = list.map((fault) => {
+    const entries = parseFaultDetail(fault.detail);
+    return `
     <tr>
       <td class="mono">${esc(fault.created_at)}</td>
-      <td class="mono">${esc(fault.device_id)}</td>
+      <td class="mono wrap-anywhere">${esc(fault.device_id)}</td>
       <td><span class="tag tag-off">${esc(fault.code)}</span></td>
-      <td class="wrap">${esc(fault.message)}</td>
-    </tr>`).join('');
+      <td class="wrap">
+        <div class="fault-message">
+          <div>${esc(fault.message)}</div>
+          ${renderFaultParams(entries)}
+          ${renderFaultDetail(fault.detail, entries.length > 0)}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
 
   const pagination = renderPagination({
     page: state.faultPage,
@@ -32,7 +101,7 @@ export async function renderFaults(view) {
       <header class="page-header">
         <div class="page-header-copy">
           <h1>Riwayat fault</h1>
-          <p>Catatan kegagalan CWMP yang diterima dari perangkat terdaftar.</p>
+          <p>Catatan kegagalan CWMP yang diterima dari perangkat terdaftar, termasuk parameter yang ditolak perangkat.</p>
         </div>
         <div class="page-header-actions">
           <span class="page-count">${total} catatan</span>
@@ -54,7 +123,7 @@ export async function renderFaults(view) {
                     <th>Waktu</th>
                     <th>Device</th>
                     <th>Code</th>
-                    <th>Message</th>
+                    <th>Message / parameter</th>
                   </tr>
                 </thead>
                 <tbody>${rows}</tbody>
