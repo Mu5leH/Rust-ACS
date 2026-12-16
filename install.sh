@@ -6,12 +6,23 @@ set -euo pipefail
 
 INSTALL_DIR="/opt/rust-acs"
 SERVICE_NAME="rust-acs"
+CWMP_PORT="${CWMP_PORT:-7547}"
+NBI_PORT="${NBI_PORT:-7557}"
+ADMIN_PORT="${ADMIN_PORT:-15100}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
 
 log() { echo "[install] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
+
+cleanup() {
+  if [ "${KEEP_TMP:-0}" = "1" ]; then
+    log "Direktori sementara disimpan: $TMP_DIR" >&2
+  else
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT
 
 if [ "$(id -u)" -ne 0 ]; then
   die "Jalankan installer ini sebagai root: sudo bash $0"
@@ -40,15 +51,22 @@ binary_matches_arch() {
   local bin="$1"
   local info=""
 
-  if command -v readelf >/dev/null 2>&1; then
-    info="$(readelf -h "$bin" 2>/dev/null | awk -F: '/Machine:/{print $2}' || true)"
-  elif command -v file >/dev/null 2>&1; then
-    info="$(file -b "$bin" 2>/dev/null || true)"
-  else
-    return 0
+  # Tolak file yang jelas bukan binary (mis. halaman HTML / JSON hasil unduhan).
+  if head -c 64 "$bin" 2>/dev/null | grep -qiE '<!doctype|<html|^[[:space:]]*\{'; then
+    return 1
   fi
 
-  [ -z "$info" ] && return 0
+  if command -v readelf >/dev/null 2>&1; then
+    info="$(readelf -h "$bin" 2>/dev/null | awk -F: '/Machine:/{print $2}' || true)"
+  fi
+  if [ -z "$info" ] && command -v file >/dev/null 2>&1; then
+    info="$(file -b "$bin" 2>/dev/null || true)"
+  fi
+
+  if [ -z "$info" ]; then
+    log "Tidak bisa memverifikasi arsitektur $bin (readelf/file tidak tersedia); dilewati." >&2
+    return 1
+  fi
 
   case "$BIN_ARCH:$info" in
     x86_64:*X86-64*|x86_64:*x86-64*) return 0 ;;
@@ -57,26 +75,87 @@ binary_matches_arch() {
   esac
 }
 
-find_binary() {
+# Jalankan binary sebentar untuk memastikan ia benar-benar bisa dieksekusi.
+# Binary versi baru mendukung --version (langsung exit 0); versi lama akan
+# menjalankan server, jadi di-timeout dan dianggap sehat bila tetap hidup
+# sampai timeout. Port 0 + DB di TMP_DIR agar tidak mengganggu service aktif.
+smoke_test_binary() {
+  local bin="$1"
+  local dir="$TMP_DIR/smoke"
+  local out="$TMP_DIR/smoke.log"
+  local rc=0
+
+  if ! command -v timeout >/dev/null 2>&1; then
+    log "timeout tidak tersedia, smoke test dilewati." >&2
+    return 0
+  fi
+
+  # Jadikan absolut supaya tetap valid setelah pindah ke $dir.
+  case "$bin" in
+    /*) ;;
+    *) bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")" ;;
+  esac
+
+  mkdir -p "$dir"
+  if ( cd "$dir" && \
+       CWMP_PORT=0 NBI_PORT=0 ADMIN_PORT=0 \
+       DB_PATH="$dir/smoke.db" \
+       timeout 5 "$bin" --version ) >"$out" 2>&1; then
+    rc=0
+  else
+    rc=$?
+  fi
+
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+    return 0
+  fi
+
+  log "Smoke test gagal untuk $bin (exit $rc). Output:" >&2
+  tail -20 "$out" | sed 's/^/    /' >&2
+  return 1
+}
+
+check_candidate() {
+  local c="$1"
+  [ -n "$c" ] && [ -f "$c" ] || return 1
+  if ! binary_matches_arch "$c"; then
+    log "Lewati binary arsitektur tidak cocok / tidak valid: $c" >&2
+    return 1
+  fi
+  if ! smoke_test_binary "$c"; then
+    log "Lewati binary yang gagal smoke test: $c" >&2
+    return 1
+  fi
+  echo "$c"
+  return 0
+}
+
+find_local_binary() {
   local candidates=(
     "${RUST_ACS_BIN:-${RUST_TR069_BIN:-}}"
+    "$SCRIPT_DIR/target/release/rust-acs"
     "$SCRIPT_DIR/rust-acs"
     "$SCRIPT_DIR/rust-acs-linux-$BIN_ARCH"
     "$SCRIPT_DIR/rust-acs-linux-$ALT_ARCH"
+  )
+  local c
+  for c in "${candidates[@]}"; do
+    if check_candidate "$c"; then return 0; fi
+  done
+  return 1
+}
+
+# dist/ hanya dipakai sebagai upaya terakhir karena isinya bisa lebih lama
+# dari source di repo (dan lebih lama dari rilis terbaru).
+find_dist_binary() {
+  local candidates=(
     "$SCRIPT_DIR/dist/rust-acs-linux-$BIN_ARCH"
     "$SCRIPT_DIR/dist/rust-acs-linux-$ALT_ARCH"
     "$SCRIPT_DIR/dist/rust-acs"
   )
   local c
   for c in "${candidates[@]}"; do
-    if [ -n "$c" ] && [ -f "$c" ]; then
-      if binary_matches_arch "$c"; then
-        echo "$c"
-        return 0
-      else
-        log "Lewati binary arsitektur tidak cocok: $c" >&2
-      fi
-    fi
+    if check_candidate "$c"; then return 0; fi
   done
   return 1
 }
@@ -195,16 +274,112 @@ download_prebuilt() {
     fi
 
     chmod +x "$out"
+    if ! smoke_test_binary "$out"; then
+      log "Binary unduhan gagal smoke test: $url"
+      rm -f "$out"
+      continue
+    fi
+
     echo "$out"
     return 0
   done
   return 1
 }
 
-BIN_SRC="$(find_binary || true)"
+# --- 3. Pre-flight: pastikan target instalasi & port siap ---
+port_in_use() {
+  local p="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -lntH 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}\$"
+  elif command -v netstat >/dev/null 2>&1; then
+    netstat -lnt 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}\$"
+  else
+    return 1
+  fi
+}
+
+stop_service_if_active() {
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    if systemctl is-active --quiet "$SERVICE_NAME"; then
+      log "Menghentikan service $SERVICE_NAME sebelum upgrade..."
+      systemctl stop "$SERVICE_NAME"
+    fi
+  fi
+}
+
+preflight_checks() {
+  mkdir -p "$INSTALL_DIR/profiles"
+  [ -w "$INSTALL_DIR" ] || die "$INSTALL_DIR tidak writable oleh root (mount read-only?)."
+
+  if command -v findmnt >/dev/null 2>&1; then
+    local opts
+    opts="$(findmnt -no OPTIONS --target "$INSTALL_DIR" 2>/dev/null || true)"
+    case ",$opts," in
+      *,noexec,*) die "$INSTALL_DIR berada di mount noexec; binary tidak bisa dieksekusi." ;;
+      *,ro,*) die "$INSTALL_DIR berada di mount read-only; DB tidak bisa dibuat." ;;
+    esac
+  fi
+
+  local avail_kb
+  avail_kb="$(df -Pk "$INSTALL_DIR" 2>/dev/null | awk 'NR==2{print $4}' || true)"
+  if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 51200 ]; then
+    log "PERINGATAN: sisa disk $INSTALL_DIR hanya $((avail_kb / 1024)) MB." >&2
+  fi
+}
+
+check_ports_free() {
+  local p busy=0
+  for p in "$CWMP_PORT" "$NBI_PORT" "$ADMIN_PORT"; do
+    if port_in_use "$p"; then
+      busy=1
+      local holder
+      holder="$(ss -lntp 2>/dev/null | grep -E "[:.]${p}[[:space:]]" | head -1 || true)"
+      log "Port $p masih dipakai: ${holder:-<tidak diketahui>}" >&2
+    fi
+  done
+  [ "$busy" -eq 0 ] || die "Port masih terpakai. Hentikan proses di atas lalu jalankan ulang installer."
+}
+
+backup_db() {
+  local db="$INSTALL_DIR/rust-acs.db"
+  [ -f "$db" ] || return 0
+
+  local dst
+  dst="$db.bak-$(date +%Y%m%d-%H%M%S)"
+
+  if command -v sqlite3 >/dev/null 2>&1; then
+    if sqlite3 "$db" ".backup '$dst'" 2>/dev/null; then
+      log "Backup DB: $dst"
+    else
+      log "PERINGATAN: backup DB via sqlite3 gagal, salin file langsung." >&2
+      cp -a "$db" "$dst" || true
+    fi
+  else
+    cp -a "$db" "$dst" || true
+    [ -f "$db-wal" ] && cp -a "$db-wal" "$dst-wal" || true
+    [ -f "$db-shm" ] && cp -a "$db-shm" "$dst-shm" || true
+    log "Backup DB: $dst"
+  fi
+
+  local old
+  while IFS= read -r old; do
+    [ -n "$old" ] && rm -f "$old"
+  done < <(ls -1t "$db".bak-* 2>/dev/null | tail -n +6 || true)
+}
+
+# --- 4. Pilih binary: lokal terbaru -> rilis -> dist -> build dari source ---
+BIN_SRC="$(find_local_binary || true)"
 
 if [ -z "$BIN_SRC" ] && [ "${RUST_ACS_FORCE_BUILD:-0}" != "1" ]; then
   BIN_SRC="$(download_prebuilt || true)"
+fi
+
+if [ -z "$BIN_SRC" ] && [ "${RUST_ACS_FORCE_BUILD:-0}" != "1" ]; then
+  BIN_SRC="$(find_dist_binary || true)"
+  if [ -n "$BIN_SRC" ]; then
+    log "PERINGATAN: memakai binary darurat dari dist/ ($BIN_SRC)." >&2
+    log "            Binary ini bisa lebih lama dari source/rilis. Pakai RUST_ACS_FORCE_BUILD=1 untuk build ulang." >&2
+  fi
 fi
 
 if [ -z "$BIN_SRC" ] && [ -f "$SCRIPT_DIR/Cargo.toml" ]; then
@@ -233,11 +408,16 @@ if [ -z "$BIN_SRC" ] || [ ! -f "$BIN_SRC" ]; then
 fi
 
 binary_matches_arch "$BIN_SRC" || die "Binary $BIN_SRC bukan untuk arsitektur $BIN_ARCH."
+smoke_test_binary "$BIN_SRC" || die "Binary $BIN_SRC gagal smoke test; tidak dipasang."
 
 log "Menggunakan binary: $BIN_SRC"
 
-# --- 3. Install binary & profiles ---
-mkdir -p "$INSTALL_DIR/profiles"
+# --- 5. Hentikan service, pre-flight, backup DB, install binary & profiles ---
+stop_service_if_active
+preflight_checks
+check_ports_free
+backup_db
+
 install -m 0755 "$BIN_SRC" "$INSTALL_DIR/rust-acs"
 
 PROFILE_SRC=""
@@ -246,26 +426,31 @@ for p in "$SCRIPT_DIR/profiles/indonesian_onts.toml"; do
 done
 if [ -n "$PROFILE_SRC" ]; then
   cp "$PROFILE_SRC" "$INSTALL_DIR/profiles/indonesian_onts.toml"
+else
+  log "Profil $INSTALL_DIR/profiles/indonesian_onts.toml tidak diperbarui (sumber tidak ada)."
 fi
 
-# --- 4. Buat & jalankan systemd service ---
+# --- 6. Buat & jalankan systemd service ---
 mkdir -p /etc/systemd/system
 cat >"/etc/systemd/system/${SERVICE_NAME}.service" <<UNIT
 [Unit]
 Description=Rust-ACS Pure Rust ACS Server
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 WorkingDirectory=$INSTALL_DIR
-Environment="CWMP_PORT=7547"
-Environment="NBI_PORT=7557"
-Environment="ADMIN_PORT=15100"
+Environment="RUST_LOG=rust_acs=info,tower_http=warn"
+Environment="CWMP_PORT=$CWMP_PORT"
+Environment="NBI_PORT=$NBI_PORT"
+Environment="ADMIN_PORT=$ADMIN_PORT"
 Environment="DB_PATH=$INSTALL_DIR/rust-acs.db"
 Environment="PROFILES_DIR=$INSTALL_DIR/profiles"
 ExecStart=$INSTALL_DIR/rust-acs
-Restart=always
+Restart=on-failure
 RestartSec=3
 LimitNOFILE=65535
 
@@ -275,9 +460,23 @@ UNIT
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload
-  systemctl enable "$SERVICE_NAME"
+  systemctl enable "$SERVICE_NAME" >/dev/null
   systemctl restart "$SERVICE_NAME"
-  systemctl status "$SERVICE_NAME" --no-pager || true
+
+  for _ in 1 2 3 4 5; do
+    systemctl is-active --quiet "$SERVICE_NAME" && break
+    sleep 1
+  done
+
+  if systemctl is-active --quiet "$SERVICE_NAME"; then
+    log "Service $SERVICE_NAME aktif."
+  else
+    echo "ERROR: $SERVICE_NAME gagal start. Log terakhir:" >&2
+    journalctl -u "$SERVICE_NAME" -n 40 --no-pager >&2 || true
+    echo "" >&2
+    echo "Cek lengkap: journalctl -u $SERVICE_NAME -n 100 --no-pager" >&2
+    exit 1
+  fi
 else
   log "systemd tidak aktif di lingkungan ini; service tidak dijalankan otomatis."
   log "Jalankan manual: DB_PATH=$INSTALL_DIR/rust-acs.db PROFILES_DIR=$INSTALL_DIR/profiles $INSTALL_DIR/rust-acs"
@@ -285,4 +484,4 @@ fi
 
 IP_ADDR="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 [ -z "$IP_ADDR" ] && IP_ADDR="<IP-SERVER>"
-log "Selesai! Admin UI: http://${IP_ADDR}:15100 | CWMP: :7547 | NBI: :7557"
+log "Selesai! Admin UI: http://${IP_ADDR}:${ADMIN_PORT} | CWMP: :${CWMP_PORT} | NBI: :${NBI_PORT}"

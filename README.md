@@ -221,6 +221,13 @@ RUST_ACS_FORCE_BUILD=1 sudo -E bash install.sh
 
 Installer mengganti binary di `/opt/rust-acs` dan me-restart service `rust-acs`. Database di `/opt/rust-acs/rust-acs.db` tidak dihapus.
 
+Selain itu installer sekarang:
+- menghentikan service sebelum upgrade dan memastikan port `7547/7557/15100` bebas (gagal cepat dengan pesan jelas jika masih dipakai);
+- mem-backup DB ke `/opt/rust-acs/rust-acs.db.bak-<tanggal>` (5 backup terbaru disimpan);
+- menjalankan smoke test binary (`rust-acs --version`) sebelum dipasang;
+- memprioritaskan binary lokal terbaru (`target/release/rust-acs`); folder `dist/` hanya dipakai sebagai upaya terakhir dan memunculkan peringatan;
+- mencetak log `journalctl` lalu keluar dengan kode 1 bila service gagal start.
+
 > Uji lokal Windows/Linux:
 > ```powershell
 > $env:ADMIN_PORT="3069"; $env:CWMP_PORT="7549"; $env:NBI_PORT="7557"
@@ -238,7 +245,23 @@ sudo journalctl -u rust-acs -f
 
 # Backup database + WAL (aman saat service jalan)
 sqlite3 /opt/rust-acs/rust-acs.db ".backup '/root/backup-rust-acs-$(date +%F).db'"
+
+# Cek versi binary yang terpasang
+/opt/rust-acs/rust-acs --version
 ```
+
+### Service gagal start (`status=1/FAILURE`)
+
+Exit code 1 berarti `main()` mengembalikan `Err`, dan baris penyebabnya selalu diawali `Error:`:
+
+```bash
+sudo journalctl -u rust-acs --no-pager | grep "Error:" | tail -5
+```
+
+Penyebab umum:
+- `Address already in use (os error 98)` — port dipakai proses lain: `sudo ss -lntp | grep -E ':(7547|7557|15100)\b'`.
+- `unable to open database file` / `disk is full` — `/opt/rust-acs` read-only atau disk penuh: cek `mount | grep /opt` dan `df -h /opt`.
+- `Exec format error` / status `203/EXEC` — binary arsitektur salah atau file rusak; pasang ulang dengan `sudo bash install.sh`.
 
 ### Environment Variables
 - `CWMP_PORT` (default `7547`)
@@ -247,6 +270,7 @@ sqlite3 /opt/rust-acs/rust-acs.db ".backup '/root/backup-rust-acs-$(date +%F).db
 - `DB_PATH` (default `rust-acs.db`; service memakai `/opt/rust-acs/rust-acs.db`)
 - `PROFILES_DIR` (default `profiles`)
 - `DB_POOL_SIZE` (default `6`)
+- `RUST_LOG` (default service: `rust_acs=info,tower_http=warn`; set `rust_acs=debug` untuk diagnosa)
 
 ---
 
