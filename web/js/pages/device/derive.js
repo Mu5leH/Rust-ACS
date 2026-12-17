@@ -145,22 +145,43 @@ export function getOpticalInfo(pmap, device) {
     return null;
   };
 
+  const rawOpticalToDbm = (value) => {
+    if (!(value > 0)) return null;
+    const dbm = 30 + Math.log10(value * 1e-7) * 10;
+    return Number.isFinite(dbm) ? dbm : null;
+  };
+
   const rawRx = toNumber(findValue([
     /InterfaceConfig\.RXPower$/,
     /InterfaceConfig\.RxPower$/,
     /InterfaceConfig\.OpticalPower$/,
     /^Device\.Optical\..*\.RxPower$/,
   ]));
-  const rx = rawRx !== null && rawRx <= 0 && rawRx > -50 ? rawRx : device.rx_power;
+  let rx = device.rx_power;
+  if (rawRx !== null && rawRx !== 0) {
+    if (rawRx < 0 && rawRx > -50) rx = rawRx;
+    else if (rawRx <= -50) rx = rawRx / 100;
+    else {
+      const dbm = rawOpticalToDbm(rawRx);
+      if (dbm !== null && dbm > -50 && dbm <= 15) rx = dbm;
+    }
+  }
 
   const rawTx = toNumber(findValue([
     /InterfaceConfig\.TXPower$/,
     /InterfaceConfig\.TxPower$/,
     /^Device\.Optical\..*\.TxPower$/,
   ]));
-  const tx = rawTx !== null && rawTx !== 0 && rawTx > -15 && rawTx < 15
-    ? rawTx
-    : device.tx_power;
+  let tx = device.tx_power;
+  if (rawTx !== null && rawTx !== 0) {
+    if (rawTx > -15 && rawTx < 15) {
+      tx = rawTx;
+    } else if (rawTx > 0) {
+      // Older ZTE F660 firmware reports raw SFF-8472 power in 0.1 uW units.
+      const dbm = rawOpticalToDbm(rawTx);
+      if (dbm !== null && dbm > -15 && dbm < 15) tx = dbm;
+    }
+  }
 
   const rawTemp = toNumber(findValue([
     /InterfaceConfig\.TransceiverTemperature$/,
@@ -173,18 +194,33 @@ export function getOpticalInfo(pmap, device) {
     temperature = round(temperature, 1);
   }
 
-  const biasCurrent = round(toNumber(findValue([
+  const rawBias = toNumber(findValue([
     /InterfaceConfig\.BiasCurrent$/,
     /^Device\.Optical\..*\.BiasCurrent$/,
-  ])), 2);
+  ]));
+  // Engineering unit is mA, but older ZTE F660 firmware reports raw SFF-8472
+  // bias current in 2 uA units (e.g., 6825 -> 13.65 mA).
+  const biasCurrent = round(
+    rawBias !== null && rawBias > 100 ? rawBias / 500 : rawBias,
+    2,
+  );
 
   const rawVoltage = toNumber(findValue([
     /InterfaceConfig\.SupplyVoltage$/,
     /^Device\.Optical\..*\.SupplyVoltage$/,
   ]));
+  // Older ZTE F660 reports raw SFF-8472 voltage in 100 uV units (32440 -> 3.244 V),
+  // some vendors report mV (3300 -> 3.3 V), others report V directly.
   const supplyVoltage = rawVoltage === null
     ? null
-    : round(rawVoltage > 100 ? rawVoltage / 1000 : rawVoltage, 3);
+    : round(
+      rawVoltage >= 10000
+        ? rawVoltage / 10000
+        : rawVoltage > 100
+          ? rawVoltage / 1000
+          : rawVoltage,
+      3,
+    );
 
   const ponStatus = findValue([
     /InterfaceConfig\.Status$/,
@@ -198,7 +234,7 @@ export function getOpticalInfo(pmap, device) {
     .find((value) => value !== undefined && value !== null && String(value).trim() !== '') ?? null;
 
   return {
-    rx,
+    rx: round(rx, 2),
     tx: round(tx, 2),
     temperature,
     biasCurrent,

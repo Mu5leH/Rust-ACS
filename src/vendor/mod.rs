@@ -558,15 +558,27 @@ pub fn normalize_rx_power(raw: &str) -> Option<f64> {
     Some((dbm * 100.0).round() / 100.0)
 }
 
-/// Normalize optical TX power into dBm. Unlike RX power, TX is already reported in dBm
-/// (typically 0..+7 dBm for GPON ONUs) and must not be decoded as raw SFF-8472 RX power.
+/// Normalize optical TX power into dBm. Newer ONTs report TX directly in dBm
+/// (typically 0..+7 dBm for GPON ONUs), while older ZTE F660 firmware exposes raw
+/// SFF-8472 optical power in 0.1 uW units (e.g., 17106 -> +2.33 dBm).
 pub fn normalize_tx_power(raw: &str) -> Option<f64> {
     let cleaned = raw.trim().trim_end_matches("dBm").trim();
     let val: f64 = cleaned.parse().ok()?;
-    if !val.is_finite() || val == 0.0 || val < -15.0 || val > 15.0 {
+    if !val.is_finite() || val == 0.0 {
         return None;
     }
-    Some((val * 100.0).round() / 100.0)
+    let dbm = if val > -15.0 && val < 15.0 {
+        val
+    } else if val > 0.0 {
+        let converted = 30.0 + (val * 1e-7).log10() * 10.0;
+        if !converted.is_finite() || converted <= -15.0 || converted >= 15.0 {
+            return None;
+        }
+        converted
+    } else {
+        return None;
+    };
+    Some((dbm * 100.0).round() / 100.0)
 }
 
 /// Normalize transceiver temperature (handles direct °C, raw 1/256 °C, and linear sensor values)
