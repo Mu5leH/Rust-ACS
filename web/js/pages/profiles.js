@@ -1,5 +1,6 @@
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
+import { t } from '../core/i18n.js';
 import { esc } from '../core/utils.js';
 import {
   renderVendorDialog,
@@ -21,8 +22,8 @@ export async function renderProfiles(view) {
           <button
             type="button"
             class="btn btn-ghost btn-sm"
-            title="Edit vendor"
-            aria-label="Edit vendor ${esc(profile.name)}"
+            title="${t('Edit vendor')}"
+            aria-label="${t('Edit vendor {name}', { name: esc(profile.name) })}"
             data-action="open-vendor-dialog"
             data-id="${esc(profile.id)}">
             ${icon('edit', 'icon-sm')}
@@ -30,8 +31,8 @@ export async function renderProfiles(view) {
           <button
             type="button"
             class="btn btn-ghost btn-sm btn-danger-ghost"
-            title="Hapus vendor"
-            aria-label="Hapus vendor ${esc(profile.name)}"
+            title="${t('Hapus vendor')}"
+            aria-label="${t('Hapus vendor {name}', { name: esc(profile.name) })}"
             data-action="delete-vendor-profile"
             data-id="${esc(profile.id)}"
             data-name="${esc(profile.name)}">
@@ -45,13 +46,13 @@ export async function renderProfiles(view) {
     <div class="page profiles-page">
       <header class="page-header">
         <div class="page-header-copy">
-          <h1>Profil vendor</h1>
-          <p>Daftar profil parsing parameter optik dan VLAN yang terpasang untuk tiap vendor ONT. Perubahan disimpan di database.</p>
+          <h1>${t('Profil vendor')}</h1>
+          <p>${t('Daftar profil parsing parameter optik dan VLAN yang terpasang untuk tiap vendor ONT. Perubahan disimpan di database.')}</p>
         </div>
         <div class="page-header-actions">
-          <span class="page-count">${profiles.length} profil</span>
+          <span class="page-count">${t('{count} profil', { count: profiles.length })}</span>
           <button type="button" class="btn btn-sm" data-action="open-vendor-dialog">
-            ${icon('plus', 'icon-sm')} Tambah vendor
+            ${icon('plus', 'icon-sm')} ${t('Tambah vendor')}
           </button>
         </div>
       </header>
@@ -61,16 +62,16 @@ export async function renderProfiles(view) {
           <table>
             <thead>
               <tr>
-                <th>Nama profil</th>
-                <th>ID</th>
-                <th>Path RX Power</th>
-                <th>Path VLAN</th>
-                <th>Aksi</th>
+                <th>${t('Nama profil')}</th>
+                <th>${t('ID')}</th>
+                <th>${t('Path RX Power')}</th>
+                <th>${t('Path VLAN')}</th>
+                <th>${t('Aksi')}</th>
               </tr>
             </thead>
             <tbody>
               ${profiles.length === 0
-                ? '<tr><td colspan="5" class="empty-state">Belum ada profil vendor terpasang.</td></tr>'
+                ? `<tr><td colspan="5" class="empty-state">${t('Belum ada profil vendor terpasang.')}</td></tr>`
                 : rows}
             </tbody>
           </table>

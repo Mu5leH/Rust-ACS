@@ -1,5 +1,6 @@
 import { api } from '../../core/api.js';
 import { icon } from '../../core/icons.js';
+import { t } from '../../core/i18n.js';
 import { renderAutoRefreshSection } from './sections/auto-refresh.js';
 import { renderOpticalThresholdsSection } from './sections/optical-thresholds.js';
 import { renderBrandingSection } from './sections/branding.js';
@@ -9,11 +10,11 @@ import { renderBulkAccountSection } from './sections/bulk-account.js';
 import { renderVendorProfilesSection } from './sections/vendor-profiles.js';
 
 const SETTINGS_TABS = [
-  ['umum', 'refresh', 'Operasional', 'Refresh, interval & redaman'],
-  ['identitas', 'edit', 'Identitas', 'Brand, logo & login admin'],
-  ['keamanan', 'key', 'Keamanan', 'Autentikasi NBI & CWMP'],
-  ['massal', 'zap', 'Massal', 'URL ACS & akun ONT'],
-  ['vendor', 'list', 'Vendor', 'Profil perangkat'],
+  ['umum', 'refresh', t('Operasional'), t('Refresh, interval & redaman')],
+  ['identitas', 'edit', t('Identitas'), t('Brand, logo & login admin')],
+  ['keamanan', 'key', t('Keamanan'), t('Autentikasi NBI & CWMP')],
+  ['massal', 'zap', t('Massal'), t('URL ACS & akun ONT')],
+  ['vendor', 'list', t('Vendor'), t('Profil perangkat')],
 ];
 
 function activeTabFromSession() {
@@ -52,19 +53,19 @@ export async function renderSettings(view) {
     <div class="page settings-page">
       <header class="page-header">
         <div class="page-header-copy">
-          <h1>Konfigurasi</h1>
-          <p>Kelola operasional ACS, identitas panel, keamanan endpoint, dan aksi massal perangkat.</p>
+          <h1>${t('Konfigurasi')}</h1>
+          <p>${t('Kelola operasional ACS, identitas panel, keamanan endpoint, dan aksi massal perangkat.')}</p>
         </div>
         <div class="settings-header-tags">
-          <span class="tag ${autoRefreshOn ? 'tag-on' : 'tag-warn'}">Refresh ${autoRefreshOn ? 'aktif' : 'off'}</span>
-          <span class="tag ${authOn ? 'tag-on' : 'tag-warn'}">Login admin ${authOn ? 'wajib' : 'off'}</span>
-          <span class="tag ${nbiOn ? 'tag-on' : 'tag-warn'}">NBI ${nbiOn ? 'auth' : 'open'}</span>
-          <span class="tag ${cwmpOn ? 'tag-on' : 'tag-warn'}">CWMP ${cwmpOn ? 'auth' : 'open'}</span>
+          <span class="tag ${autoRefreshOn ? 'tag-on' : 'tag-warn'}">${autoRefreshOn ? t('Refresh aktif') : t('Refresh off')}</span>
+          <span class="tag ${authOn ? 'tag-on' : 'tag-warn'}">${authOn ? t('Login admin wajib') : t('Login admin off')}</span>
+          <span class="tag ${nbiOn ? 'tag-on' : 'tag-warn'}">${nbiOn ? t('NBI auth') : t('NBI open')}</span>
+          <span class="tag ${cwmpOn ? 'tag-on' : 'tag-warn'}">${cwmpOn ? t('CWMP auth') : t('CWMP open')}</span>
         </div>
       </header>
 
       <div class="settings-shell">
-        <nav class="settings-nav" role="tablist" aria-label="Kategori konfigurasi">
+        <nav class="settings-nav" role="tablist" aria-label="${t('Kategori konfigurasi')}">
           ${SETTINGS_TABS.map(([id, iconName, label, desc]) => {
             const active = id === activeTab;
             return `

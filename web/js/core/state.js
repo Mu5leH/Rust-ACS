@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 function readLocalStorage(key, fallback) {
   try {
     return localStorage.getItem(key) || fallback;
@@ -10,13 +12,13 @@ const savedDevLimit = parseInt(readLocalStorage('dev_limit', '25'), 10);
 const devLimit = [25, 50, 100].includes(savedDevLimit) ? savedDevLimit : 25;
 
 export const AUTO_POLL_OPTIONS = [
-  { ms: 0, label: 'Manual' },
-  { ms: 5000, label: '5 dtk' },
-  { ms: 10000, label: '10 dtk' },
-  { ms: 15000, label: '15 dtk' },
-  { ms: 30000, label: '30 dtk' },
-  { ms: 60000, label: '1 mnt' },
-  { ms: 300000, label: '5 mnt' },
+  { ms: 0, label: t('Manual') },
+  { ms: 5000, label: t('{n} dtk', { n: 5 }) },
+  { ms: 10000, label: t('{n} dtk', { n: 10 }) },
+  { ms: 15000, label: t('{n} dtk', { n: 15 }) },
+  { ms: 30000, label: t('{n} dtk', { n: 30 }) },
+  { ms: 60000, label: t('{n} mnt', { n: 1 }) },
+  { ms: 300000, label: t('{n} mnt', { n: 5 }) },
 ];
 
 const pollValues = AUTO_POLL_OPTIONS.map((option) => option.ms);
@@ -57,11 +59,11 @@ export const state = {
 
 export const pageTitles = {
   dashboard: 'Dashboard',
-  devices: 'Perangkat ONT',
-  detail: 'Detail Perangkat ONT',
+  devices: t('Perangkat ONT'),
+  detail: t('Detail Perangkat ONT'),
   acs: 'GenieACS Engine',
   faults: 'Faults',
-  settings: 'Pengaturan',
-  import: 'Impor GenieACS',
-  profiles: 'Profil Vendor',
+  settings: t('Pengaturan'),
+  import: t('Impor GenieACS'),
+  profiles: t('Profil Vendor'),
 };

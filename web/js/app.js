@@ -6,6 +6,7 @@ import { applyStateFromLocation, syncUrlFromState } from './core/router.js';
 import { pageTitles, state } from './core/state.js';
 import { startAutoPoll, updateAutoPollUi } from './core/status.js';
 import { esc } from './core/utils.js';
+import { initI18n, localeCode, t } from './core/i18n.js';
 
 import { renderDashboard } from './pages/dashboard.js';
 import { renderDevices } from './pages/devices.js';
@@ -99,9 +100,9 @@ async function renderPage() {
     console.error(error);
     view.innerHTML = `
       <section class="card">
-        <p class="empty-state">Gagal memuat halaman: ${esc(error?.message || 'kesalahan tidak diketahui')}</p>
+        <p class="empty-state">${t('Gagal memuat halaman: {error}', { error: esc(error?.message || t('kesalahan tidak diketahui')) })}</p>
       </section>`;
-    toast('Gagal memuat halaman', 'error');
+    toast(t('Gagal memuat halaman'), 'error');
   }
 
   syncUrlFromState();
@@ -111,7 +112,7 @@ async function renderPage() {
 
 function reportError(error) {
   console.error(error);
-  toast(error?.message || 'Terjadi kesalahan', 'error');
+  toast(error?.message || t('Terjadi kesalahan'), 'error');
 }
 
 function bindEvents() {
@@ -203,7 +204,7 @@ function bindEvents() {
           await syncBranding();
           await renderPage();
         } else if (errorEl) {
-          errorEl.textContent = result.error || 'Login gagal';
+          errorEl.textContent = result.error || t('Login gagal');
         }
       } catch (error) {
         reportError(error);
@@ -215,13 +216,14 @@ function bindEvents() {
 function startClock() {
   const update = () => {
     const clock = $('#clock');
-    if (clock) clock.textContent = new Date().toLocaleString('id-ID');
+    if (clock) clock.textContent = new Date().toLocaleString(localeCode());
   };
   update();
   setInterval(update, 1000);
 }
 
 async function initApp() {
+  initI18n();
   applyStateFromLocation();
   setRenderer(renderPage);
   registerActions({

@@ -1,6 +1,7 @@
 import { $, api, toast } from '../core/api.js';
 import { state } from '../core/state.js';
 import { refresh } from '../core/actions.js';
+import { t } from '../core/i18n.js';
 
 let searchTimer;
 
@@ -84,7 +85,7 @@ export const acsActions = {
     if (!template) return;
     setFieldValue('#acs_s_id', template[0]);
     setFieldValue('#acs_s_code', template[1]);
-    toast('Template diterapkan');
+    toast(t('Template diterapkan'));
   },
 
   'reset-acs-form': () => {
@@ -115,17 +116,17 @@ export const acsActions = {
     });
 
     if (result.ok) {
-      toast('Script tersimpan');
+      toast(t('Script tersimpan'));
       await refresh();
     } else {
-      toast(result.error || 'Gagal menyimpan', 'error');
+      toast(result.error || t('Gagal menyimpan'), 'error');
     }
   },
 
   'delete-acs-item': async (el) => {
     const kind = el.dataset.kind;
     const id = el.dataset.id;
-    if (!confirm(`Hapus "${id}"?`)) return;
+    if (!confirm(t('Hapus "{id}"?', { id }))) return;
 
     const endpoints = {
       vparams: '/api/acs/virtual_parameters/',
@@ -137,7 +138,7 @@ export const acsActions = {
     if (!endpoint) return;
 
     await fetch(endpoint + encodeURIComponent(id), { method: 'DELETE' });
-    toast('Item dihapus');
+    toast(t('Item dihapus'));
     await refresh();
   },
 
@@ -171,7 +172,7 @@ export const acsActions = {
     }
 
     syncPresetVisual();
-    toast('Template preset diterapkan');
+    toast(t('Template preset diterapkan'));
   },
 
   'sync-preset-visual': () => {
@@ -206,13 +207,13 @@ export const acsActions = {
       });
 
       if (result.ok) {
-        toast('Preset disimpan');
+        toast(t('Preset disimpan'));
         await refresh();
       } else {
-        toast(result.error || 'Gagal menyimpan preset', 'error');
+        toast(result.error || t('Gagal menyimpan preset'), 'error');
       }
     } catch (_) {
-      toast('Format JSON Events / Configurations tidak valid', 'error');
+      toast(t('Format JSON Events / Configurations tidak valid'), 'error');
     }
   },
 };

@@ -412,3 +412,50 @@ body.auth-locked .app-shell {
     transition: none !important;
   }
 }
+
+/* Language switch */
+.lang-pill {
+  cursor: pointer;
+}
+
+.lang-pill:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.lang-pill .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.login-card {
+  position: relative;
+}
+
+.login-lang-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.login-lang-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.login-lang-btn .icon {
+  width: 13px;
+  height: 13px;
+}

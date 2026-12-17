@@ -7,6 +7,7 @@ import {
   setAutoPollInterval,
 } from '../core/status.js';
 import { refresh } from '../core/actions.js';
+import { setLanguage, t, toggleLanguage } from '../core/i18n.js';
 
 function setSidebar(open) {
   document.body.classList.toggle('sidebar-open', open);
@@ -43,8 +44,8 @@ export const appActions = {
     const enabled = !state.autoPollOn;
     setAutoPollEnabled(enabled);
     toast(enabled
-      ? `Muat ulang otomatis ${formatPollInterval(state.autoPollMs)} aktif`
-      : 'Muat ulang otomatis dijeda');
+      ? t('Muat ulang otomatis {interval} aktif', { interval: formatPollInterval(state.autoPollMs) })
+      : t('Muat ulang otomatis dijeda'));
   },
 
   'set-auto-poll-interval': (el) => {
@@ -53,8 +54,13 @@ export const appActions = {
 
     setAutoPollInterval(ms);
     toast(ms === 0
-      ? 'Muat ulang otomatis dimatikan (refresh manual)'
-      : `Muat ulang otomatis tiap ${formatPollInterval(ms)}`);
+      ? t('Muat ulang otomatis dimatikan (refresh manual)')
+      : t('Muat ulang otomatis tiap {interval}', { interval: formatPollInterval(ms) }));
+  },
+
+  'toggle-language': () => {
+    setLanguage(toggleLanguage());
+    window.location.reload();
   },
 
   'reload-page': async () => {
@@ -63,6 +69,6 @@ export const appActions = {
 
   logout: async () => {
     await logout();
-    toast('Anda telah keluar');
+    toast(t('Anda telah keluar'));
   },
 };

@@ -1,6 +1,7 @@
 import { $, api, toast } from '../core/api.js';
 import { state } from '../core/state.js';
 import { refresh } from '../core/actions.js';
+import { t } from '../core/i18n.js';
 
 function refreshIfDetail(delay) {
   setTimeout(() => {
@@ -29,9 +30,9 @@ function watchPingDiagnostics(id) {
         if (diagnosticsState.toLowerCase() === 'complete') {
           const success = params.find((p) => p.path === `${prefix}.SuccessCount`)?.value || '0';
           const failure = params.find((p) => p.path === `${prefix}.FailureCount`)?.value || '0';
-          toast(`Diagnostik selesai: ${success} OK / ${failure} gagal`, failure === '0' ? 'info' : 'error');
+          toast(t('Diagnostik selesai: {success} OK / {failure} gagal', { success, failure }), failure === '0' ? 'info' : 'error');
         } else {
-          toast(`Diagnostik berstatus ${diagnosticsState}`, 'error');
+          toast(t('Diagnostik berstatus {status}', { status: diagnosticsState }), 'error');
         }
         return;
       }
@@ -52,8 +53,8 @@ function watchPingDiagnostics(id) {
 async function refreshDevice(id) {
   const result = await api(`/api/devices/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
   toast(result.ok
-    ? `Refresh diantrekan: ${result.summon || 'OK'}`
-    : (result.error || 'Refresh gagal'), result.ok ? 'info' : 'error');
+    ? t('Refresh diantrekan: {summon}', { summon: result.summon || 'OK' })
+    : (result.error || t('Refresh gagal')), result.ok ? 'info' : 'error');
 }
 
 async function addTag(id) {
@@ -67,10 +68,10 @@ async function addTag(id) {
   });
 
   if (result.ok) {
-    toast('Tag ditambahkan');
+    toast(t('Tag ditambahkan'));
     await refresh();
   } else {
-    toast(result.error || 'Gagal menambah tag', 'error');
+    toast(result.error || t('Gagal menambah tag'), 'error');
   }
 }
 
@@ -99,7 +100,7 @@ export const deviceDetailActions = {
     const id = el.dataset.id;
     const path = el.dataset.path;
     const currentValue = el.dataset.value || '';
-    const newValue = prompt(`Edit parameter:\n${path}`, currentValue);
+    const newValue = prompt(t('Edit parameter:\n{path}', { path }), currentValue);
     if (newValue === null) return;
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/params`, {
@@ -111,10 +112,10 @@ export const deviceDetailActions = {
     });
 
     if (result.ok) {
-      toast(`Parameter dikirim: ${result.summon || 'OK'}`);
+      toast(t('Parameter dikirim: {summon}', { summon: result.summon || 'OK' }));
       refreshIfDetail(3500);
     } else {
-      toast(result.error || 'Gagal mengirim parameter', 'error');
+      toast(result.error || t('Gagal mengirim parameter'), 'error');
     }
   },
 
@@ -129,7 +130,7 @@ export const deviceDetailActions = {
       }),
     });
 
-    toast(result.ok ? (result.message || 'Kredensial disimpan') : (result.error || 'Gagal menyimpan'), result.ok ? 'info' : 'error');
+    toast(result.ok ? (result.message || t('Kredensial disimpan')) : (result.error || t('Gagal menyimpan')), result.ok ? 'info' : 'error');
     if (result.ok) await refresh();
   },
 
@@ -184,7 +185,7 @@ export const deviceDetailActions = {
       setValue('#aw_dhcp', 'false');
     }
 
-    toast('Template add WAN diterapkan');
+    toast(t('Template add WAN diterapkan'));
   },
 
   'submit-add-wan': async (el) => {
@@ -213,8 +214,8 @@ export const deviceDetailActions = {
     });
 
     toast(result.ok
-      ? `Add WAN diantrekan (${result.params_count} parameter): ${result.summon || 'OK'}`
-      : (result.error || 'Gagal menambah WAN'), result.ok ? 'info' : 'error');
+      ? t('Add WAN diantrekan ({count} parameter): {summon}', { count: result.params_count, summon: result.summon || 'OK' })
+      : (result.error || t('Gagal menambah WAN')), result.ok ? 'info' : 'error');
   },
 
   'open-add-port-mapping': () => {
@@ -236,9 +237,9 @@ export const deviceDetailActions = {
     const enabledBox = $('#pf_enabled');
     if (enabledBox) enabledBox.checked = true;
     const title = $('#pf_panel_title');
-    if (title) title.textContent = 'Tambah aturan port forwarding';
+    if (title) title.textContent = t('Tambah aturan port forwarding');
     const btn = $('#pf_submit_btn');
-    if (btn) btn.textContent = 'Kirim Add Port Forwarding & Summon';
+    if (btn) btn.textContent = t('Kirim Add Port Forwarding & Summon');
     panel.hidden = false;
     panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   },
@@ -264,9 +265,9 @@ export const deviceDetailActions = {
     const enabledBox = $('#pf_enabled');
     if (enabledBox) enabledBox.checked = data.enabled !== '0';
     const title = $('#pf_panel_title');
-    if (title) title.textContent = `Edit aturan port forwarding: ${data.name || data.object || ''}`;
+    if (title) title.textContent = t('Edit aturan port forwarding: {name}', { name: data.name || data.object || '' });
     const btn = $('#pf_submit_btn');
-    if (btn) btn.textContent = 'Simpan Perubahan & Summon';
+    if (btn) btn.textContent = t('Simpan Perubahan & Summon');
     panel.hidden = false;
     panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   },
@@ -275,7 +276,7 @@ export const deviceDetailActions = {
     const id = el.dataset.id;
     const objectName = el.dataset.object || '';
     const label = el.dataset.label || objectName;
-    if (!confirm(`Hapus aturan port forwarding "${label}"?`)) return;
+    if (!confirm(t('Hapus aturan port forwarding "{label}"?', { label }))) return;
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/delete-object`, {
       method: 'POST',
@@ -283,11 +284,11 @@ export const deviceDetailActions = {
     });
 
     if (result.ok) {
-      toast(`Hapus Port Forwarding dikirim: ${result.summon || 'OK'}`);
+      toast(t('Hapus Port Forwarding dikirim: {summon}', { summon: result.summon || 'OK' }));
       refreshIfDetail(6000);
       refreshIfDetail(14000);
     } else {
-      toast(result.error || 'Gagal menghapus port forwarding', 'error');
+      toast(result.error || t('Gagal menghapus port forwarding'), 'error');
     }
   },
 
@@ -301,13 +302,13 @@ export const deviceDetailActions = {
     const intEndRaw = ($('#pf_int_end')?.value || '').trim();
 
     if (!client) {
-      toast('Isi IP tujuan internal terlebih dahulu', 'error');
+      toast(t('Isi IP tujuan internal terlebih dahulu'), 'error');
       $('#pf_client')?.focus();
       return;
     }
     if (!Number.isFinite(extPort) || extPort < 1 || extPort > 65535
       || !Number.isFinite(intPort) || intPort < 1 || intPort > 65535) {
-      toast('Port eksternal dan internal harus 1–65535', 'error');
+      toast(t('Port eksternal dan internal harus 1–65535'), 'error');
       return;
     }
 
@@ -332,20 +333,20 @@ export const deviceDetailActions = {
     });
 
     if (result.ok) {
-      toast(`${editObject ? 'Update' : 'Add'} Port Forwarding diantrekan (${result.params_count} parameter): ${result.summon || 'OK'}`);
+      toast(t('{action} Port Forwarding diantrekan ({count} parameter): {summon}', { action: editObject ? t('Update') : t('Add'), count: result.params_count, summon: result.summon || 'OK' }));
       const panel = $('#addPortForwardBox');
       if (panel) panel.hidden = true;
       refreshIfDetail(6000);
       refreshIfDetail(14000);
     } else {
-      toast(result.error || `Gagal ${editObject ? 'mengubah' : 'menambah'} port forwarding`, 'error');
+      toast(result.error || (editObject ? t('Gagal mengubah port forwarding') : t('Gagal menambah port forwarding')), 'error');
     }
   },
 
   'delete-wan': async (el) => {
     const id = el.dataset.id;
     const objectName = el.dataset.object;
-    if (!confirm('Yakin hapus slot WAN ini?\n' + objectName)) return;
+    if (!confirm(t('Yakin hapus slot WAN ini?') + '\n' + objectName)) return;
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/delete-object`, {
       method: 'POST',
@@ -353,10 +354,10 @@ export const deviceDetailActions = {
     });
 
     if (result.ok) {
-      toast(`DeleteObject dikirim: ${result.summon || 'OK'}`);
+      toast(t('DeleteObject dikirim: {summon}', { summon: result.summon || 'OK' }));
       refreshIfDetail(3500);
     } else {
-      toast(result.error || 'Gagal menghapus WAN', 'error');
+      toast(result.error || t('Gagal menghapus WAN'), 'error');
     }
   },
 
@@ -370,7 +371,7 @@ export const deviceDetailActions = {
     setValue('#qw_sec', 'None');
     setValue('#qw_pass', '');
     if (!$('#qw_ssid')?.value) setValue('#qw_ssid', 'HOTSPOT');
-    toast('Preset hotspot diterapkan');
+    toast(t('Preset hotspot diterapkan'));
   },
 
   'submit-quick-wlan': async (el) => {
@@ -397,12 +398,12 @@ export const deviceDetailActions = {
     });
 
     if (result.ok) {
-      toast(`WLAN ${slot} diantrekan (${updates.length} parameter): ${result.summon || 'OK'}`);
+      toast(t('WLAN {slot} diantrekan ({count} parameter): {summon}', { slot, count: updates.length, summon: result.summon || 'OK' }));
       const panel = $('#quickWlanBox');
       if (panel) panel.hidden = true;
       setTimeout(() => refreshDevice(id), 3500);
     } else {
-      toast(result.error || 'Gagal mengubah WLAN', 'error');
+      toast(result.error || t('Gagal mengubah WLAN'), 'error');
     }
   },
 
@@ -414,7 +415,7 @@ export const deviceDetailActions = {
     const password = ($('#u_pass').value || '').trim();
 
     if (!username && !password) {
-      toast('Isi username atau password baru terlebih dahulu');
+      toast(t('Isi username atau password baru terlebih dahulu'));
       return;
     }
 
@@ -480,10 +481,10 @@ export const deviceDetailActions = {
     });
 
     if (result.ok) {
-      toast(`Login web GUI ONT dikirim (${updates.length} parameter): ${result.summon || 'OK'}`);
+      toast(t('Login web GUI ONT dikirim ({count} parameter): {summon}', { count: updates.length, summon: result.summon || 'OK' }));
       refreshIfDetail(3500);
     } else {
-      toast(result.error || 'Gagal mengubah akun', 'error');
+      toast(result.error || t('Gagal mengubah akun'), 'error');
     }
   },
 
@@ -491,7 +492,7 @@ export const deviceDetailActions = {
     const id = el.dataset.id;
     const host = ($('#pg_host').value || '8.8.8.8').trim();
     const count = parseInt($('#pg_cnt').value || '4', 10);
-    toast(`Menjalankan ping ke ${host} dari ONT...`);
+    toast(t('Menjalankan ping ke {host} dari ONT...', { host }));
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/ping`, {
       method: 'POST',
@@ -499,10 +500,10 @@ export const deviceDetailActions = {
     });
 
     if (result.ok) {
-      toast(`Ping dikirim (${result.summon || 'OK'}). Menunggu hasil diagnostik...`);
+      toast(t('Ping dikirim ({summon}). Menunggu hasil diagnostik...', { summon: result.summon || 'OK' }));
       watchPingDiagnostics(id);
     } else {
-      toast(result.error || 'Ping gagal', 'error');
+      toast(result.error || t('Ping gagal'), 'error');
     }
   },
 
@@ -514,7 +515,7 @@ export const deviceDetailActions = {
     await fetch(`/api/devices/${encodeURIComponent(id)}/tags/${encodeURIComponent(tag)}`, {
       method: 'DELETE',
     });
-    toast('Tag dihapus');
+    toast(t('Tag dihapus'));
     await refresh();
   },
 
@@ -524,19 +525,19 @@ export const deviceDetailActions = {
 
   'full-scan-device': async (el) => {
     const id = el.dataset.id;
-    toast('Memulai full scan root parameter ONU...');
+    toast(t('Memulai full scan root parameter ONU...'));
     const result = await api(`/api/devices/${encodeURIComponent(id)}/full-scan`, { method: 'POST' });
     if (result.ok) {
-      toast(`Full scan (${result.root}) diantrekan: ${result.summon || 'OK'}`);
+      toast(t('Full scan ({root}) diantrekan: {summon}', { root: result.root, summon: result.summon || 'OK' }));
       refreshIfDetail(5000);
     } else {
-      toast(result.error || 'Full scan gagal', 'error');
+      toast(result.error || t('Full scan gagal'), 'error');
     }
   },
 
   'push-firmware': async (el) => {
     const id = el.dataset.id;
-    const url = prompt('Masukkan URL HTTP file firmware (.bin / .img):', 'http://192.168.8.8:7557/files/');
+    const url = prompt(t('Masukkan URL HTTP file firmware (.bin / .img):'), 'http://192.168.8.8:7557/files/');
     if (!url) return;
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/download`, {
@@ -545,28 +546,28 @@ export const deviceDetailActions = {
     });
 
     toast(result.ok
-      ? `Push firmware dikirim: ${result.summon || 'OK'}`
-      : (result.error || 'Push firmware gagal'), result.ok ? 'info' : 'error');
+      ? t('Push firmware dikirim: {summon}', { summon: result.summon || 'OK' })
+      : (result.error || t('Push firmware gagal')), result.ok ? 'info' : 'error');
   },
 
   'reboot-device': async (el) => {
     const id = el.dataset.id;
-    if (!confirm('Yakin reboot ONT ini?')) return;
+    if (!confirm(t('Yakin reboot ONT ini?'))) return;
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/reboot`, { method: 'POST' });
     toast(result.ok
-      ? `Reboot diantrekan: ${result.summon || 'OK'}`
-      : (result.error || 'Reboot gagal'), result.ok ? 'info' : 'error');
+      ? t('Reboot diantrekan: {summon}', { summon: result.summon || 'OK' })
+      : (result.error || t('Reboot gagal')), result.ok ? 'info' : 'error');
   },
 
   'factory-reset-device': async (el) => {
     const id = el.dataset.id;
-    if (!confirm('PERINGATAN: factory reset akan menghapus semua pengaturan modem. Lanjutkan?')) return;
+    if (!confirm(t('PERINGATAN: factory reset akan menghapus semua pengaturan modem. Lanjutkan?'))) return;
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/factory-reset`, { method: 'POST' });
     toast(result.ok
-      ? `Factory reset dikirim: ${result.summon || 'OK'}`
-      : (result.error || 'Factory reset gagal'), result.ok ? 'info' : 'error');
+      ? t('Factory reset dikirim: {summon}', { summon: result.summon || 'OK' })
+      : (result.error || t('Factory reset gagal')), result.ok ? 'info' : 'error');
   },
 
   'filter-params': (el) => {

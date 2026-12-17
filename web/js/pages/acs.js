@@ -1,12 +1,13 @@
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
+import { t } from '../core/i18n.js';
 import { renderPagination } from '../core/pagination.js';
 import { state } from '../core/state.js';
 import { esc } from '../core/utils.js';
 
 function renderScriptManager(items, tab) {
   const isVp = tab === 'vparams';
-  const label = isVp ? 'Virtual Parameter' : 'Provision';
+  const label = isVp ? t('Virtual Parameter') : t('Provision');
   const filtered = items.filter((item) => {
     if (!state.acsSearch) return true;
     return item._id.toLowerCase().includes(state.acsSearch.toLowerCase());
@@ -14,46 +15,46 @@ function renderScriptManager(items, tab) {
 
   const templates = isVp
     ? `
-      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_rx">RXPower universal</button>
-      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_temp">Suhu transceiver</button>
-      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_ssid">WiFi SSID 1</button>
-      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_pppoe">PPPoE username</button>`
+      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_rx">${t('RXPower universal')}</button>
+      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_temp">${t('Suhu transceiver')}</button>
+      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_ssid">${t('WiFi SSID 1')}</button>
+      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="vp_pppoe">${t('PPPoE username')}</button>`
     : `
-      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="prov_60s">Set inform 60 detik</button>
-      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="prov_ref">Auto refresh RX &amp; SSID</button>`;
+      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="prov_60s">${t('Set inform 60 detik')}</button>
+      <button type="button" class="template-chip" data-action="apply-acs-template" data-template="prov_ref">${t('Auto refresh RX &amp; SSID')}</button>`;
 
   return `
     <div class="acs-split">
       <section class="acs-editor">
         <div class="acs-pane-head">
           <div>
-            <h2>Editor ${label}</h2>
-            <p>Pilih template cepat atau tulis script sendiri.</p>
+            <h2>${t('Editor {label}', { label })}</h2>
+            <p>${t('Pilih template cepat atau tulis script sendiri.')}</p>
           </div>
         </div>
         <div class="acs-pane-body">
           <div class="template-group">
-            <span class="section-label">Template cepat</span>
+            <span class="section-label">${t('Template cepat')}</span>
             <div class="template-list">${templates}</div>
           </div>
 
           <div class="field mb-10">
-            <label for="acs_s_id">Nama ${label} (_id)</label>
+            <label for="acs_s_id">${t('Nama {label} (_id)', { label })}</label>
             <input id="acs_s_id" class="mono" placeholder="${isVp ? 'RXPower' : 'bootstrap'}">
           </div>
           <div class="field mb-12">
-            <label for="acs_s_code">Script ${label}</label>
+            <label for="acs_s_code">${t('Script {label}', { label })}</label>
             <textarea
               id="acs_s_code"
               class="mono template-textarea"
               rows="8"
-              placeholder="Pilih template atau tulis script..."></textarea>
+              placeholder="${t('Pilih template atau tulis script...')}"></textarea>
           </div>
           <div class="row-wrap">
             <button type="button" class="btn btn-sm" data-action="save-acs-script" data-kind="${tab}">
-              ${icon('save', 'icon-sm')} Simpan ${label}
+              ${icon('save', 'icon-sm')} ${t('Simpan {label}', { label })}
             </button>
-            <button type="button" class="btn btn-ghost btn-sm" data-action="reset-acs-form">Reset form</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="reset-acs-form">${t('Reset form')}</button>
           </div>
         </div>
       </section>
@@ -61,15 +62,15 @@ function renderScriptManager(items, tab) {
       <section class="acs-data">
         <div class="acs-pane-head">
           <div>
-            <h2>Daftar ${label}</h2>
-            <p>${filtered.length} dari ${items.length} item ditampilkan</p>
+            <h2>${t('Daftar {label}', { label })}</h2>
+            <p>${t('{shown} dari {total} item ditampilkan', { shown: filtered.length, total: items.length })}</p>
           </div>
           <input
             id="acsSearchInput"
             class="input-search acs-search"
             type="search"
-            placeholder="Cari nama ${label}..."
-            aria-label="Cari ${label}"
+            placeholder="${t('Cari nama {label}...', { label })}"
+            aria-label="${t('Cari {label}', { label })}"
             value="${esc(state.acsSearch)}"
             data-input="search-acs">
         </div>
@@ -78,14 +79,14 @@ function renderScriptManager(items, tab) {
           <table>
             <thead>
               <tr>
-                <th>Aksi</th>
-                <th>Nama (_id)</th>
-                <th>Cuplikan script</th>
+                <th>${t('Aksi')}</th>
+                <th>${t('Nama (_id)')}</th>
+                <th>${t('Cuplikan script')}</th>
               </tr>
             </thead>
             <tbody>
               ${filtered.length === 0
-                ? `<tr><td colspan="3" class="empty-state">Tidak ada ${label} yang cocok.</td></tr>`
+                ? `<tr><td colspan="3" class="empty-state">${t('Tidak ada {label} yang cocok.', { label })}</td></tr>`
                 : filtered.map((item) => `
                     <tr>
                       <td>
@@ -93,7 +94,7 @@ function renderScriptManager(items, tab) {
                           <button
                             type="button"
                             class="btn btn-ghost btn-sm"
-                            title="Edit"
+                            title="${t('Edit')}"
                             data-action="edit-acs-script"
                             data-kind="${tab}"
                             data-id="${esc(item._id)}">
@@ -102,7 +103,7 @@ function renderScriptManager(items, tab) {
                           <button
                             type="button"
                             class="btn btn-ghost btn-sm btn-danger-ghost"
-                            title="Hapus"
+                            title="${t('Hapus')}"
                             data-action="delete-acs-item"
                             data-kind="${tab}"
                             data-id="${esc(item._id)}">
@@ -128,7 +129,7 @@ function renderPresetsManager(presets) {
           <button
             type="button"
             class="btn btn-ghost btn-sm"
-            title="Edit"
+            title="${t('Edit')}"
             data-action="edit-acs-preset"
             data-index="${index}">
             ${icon('edit', 'icon-sm')}
@@ -136,7 +137,7 @@ function renderPresetsManager(presets) {
           <button
             type="button"
             class="btn btn-ghost btn-sm btn-danger-ghost"
-            title="Hapus"
+            title="${t('Hapus')}"
             data-action="delete-acs-item"
             data-kind="presets"
             data-id="${esc(preset._id)}">
@@ -155,45 +156,45 @@ function renderPresetsManager(presets) {
       <section class="acs-editor">
         <div class="acs-pane-head">
           <div>
-            <h2>Builder preset</h2>
-            <p>Susun pemicu dan aksi otomatis untuk perangkat.</p>
+            <h2>${t('Builder preset')}</h2>
+            <p>${t('Susun pemicu dan aksi otomatis untuk perangkat.')}</p>
           </div>
         </div>
         <div class="acs-pane-body">
           <div class="template-group">
-            <span class="section-label">Template cepat</span>
+            <span class="section-label">${t('Template cepat')}</span>
             <div class="template-list">
-              <button type="button" class="template-chip" data-action="apply-preset-template" data-template="inform60">Inform 60 detik</button>
-              <button type="button" class="template-chip" data-action="apply-preset-template" data-template="bootstrap">Bootstrap awal</button>
-              <button type="button" class="template-chip" data-action="apply-preset-template" data-template="tag_zte">Auto tag ZTE</button>
+              <button type="button" class="template-chip" data-action="apply-preset-template" data-template="inform60">${t('Inform 60 detik')}</button>
+              <button type="button" class="template-chip" data-action="apply-preset-template" data-template="bootstrap">${t('Bootstrap awal')}</button>
+              <button type="button" class="template-chip" data-action="apply-preset-template" data-template="tag_zte">${t('Auto tag ZTE')}</button>
             </div>
           </div>
 
           <div class="form-grid">
             <div class="field">
-              <label for="pr_id">Nama preset (_id)</label>
+              <label for="pr_id">${t('Nama preset (_id)')}</label>
               <input id="pr_id" class="mono" placeholder="inform-60s">
             </div>
             <div class="field">
-              <label for="pr_ev_sel">Event pemicu</label>
+              <label for="pr_ev_sel">${t('Event pemicu')}</label>
               <select id="pr_ev_sel" data-change="sync-preset-visual">
-                <option value='{"2 PERIODIC":true}'>2 PERIODIC (setiap Inform berkala)</option>
-                <option value='{"0 BOOTSTRAP":true}'>0 BOOTSTRAP (saat modem baru konek)</option>
-                <option value='{"1 BOOT":true}'>1 BOOT (saat modem reboot)</option>
-                <option value='{"4 VALUE CHANGE":true}'>4 VALUE CHANGE (saat parameter berubah)</option>
-                <option value='{}'>Semua event (selalu jalan)</option>
+                <option value='{"2 PERIODIC":true}'>${t('2 PERIODIC (setiap Inform berkala)')}</option>
+                <option value='{"0 BOOTSTRAP":true}'>${t('0 BOOTSTRAP (saat modem baru konek)')}</option>
+                <option value='{"1 BOOT":true}'>${t('1 BOOT (saat modem reboot)')}</option>
+                <option value='{"4 VALUE CHANGE":true}'>${t('4 VALUE CHANGE (saat parameter berubah)')}</option>
+                <option value='{}'>${t('Semua event (selalu jalan)')}</option>
               </select>
             </div>
             <div class="field">
-              <label for="pr_act_type">Jenis aksi otomatis</label>
+              <label for="pr_act_type">${t('Jenis aksi otomatis')}</label>
               <select id="pr_act_type" data-change="sync-preset-visual">
-                <option value="value">Set parameter value</option>
-                <option value="provision">Jalankan provision</option>
-                <option value="add_tag">Tambah tag ke ONT</option>
+                <option value="value">${t('Set parameter value')}</option>
+                <option value="provision">${t('Jalankan provision')}</option>
+                <option value="add_tag">${t('Tambah tag ke ONT')}</option>
               </select>
             </div>
             <div class="field">
-              <label for="pr_act_name">Target parameter / provision / tag</label>
+              <label for="pr_act_name">${t('Target parameter / provision / tag')}</label>
               <input
                 id="pr_act_name"
                 class="mono"
@@ -201,39 +202,39 @@ function renderPresetsManager(presets) {
                 data-input="sync-preset-visual">
             </div>
             <div class="field">
-              <label for="pr_act_val">Nilai (khusus set parameter)</label>
+              <label for="pr_act_val">${t('Nilai (khusus set parameter)')}</label>
               <input id="pr_act_val" class="mono" value="60" data-input="sync-preset-visual">
             </div>
             <div class="field">
-              <label for="pr_w">Weight / prioritas</label>
+              <label for="pr_w">${t('Weight / prioritas')}</label>
               <input id="pr_w" type="number" value="0">
             </div>
           </div>
 
           <details class="advanced-box">
-            <summary>Mode lanjut (JSON raw events &amp; configurations)</summary>
+            <summary>${t('Mode lanjut (JSON raw events &amp; configurations)')}</summary>
             <div class="form-grid mt-8">
               <div class="field">
-                <label for="pr_ch">Channel</label>
+                <label for="pr_ch">${t('Channel')}</label>
                 <input id="pr_ch" class="mono">
               </div>
               <div class="field">
-                <label for="pr_pre">Precondition</label>
+                <label for="pr_pre">${t('Precondition')}</label>
                 <input id="pr_pre" class="mono">
               </div>
               <div class="field">
-                <label for="pr_ev">Events JSON</label>
+                <label for="pr_ev">${t('Events JSON')}</label>
                 <input id="pr_ev" class="mono" value='{"2 PERIODIC":true}'>
               </div>
               <div class="field">
-                <label for="pr_cfg">Configurations JSON</label>
+                <label for="pr_cfg">${t('Configurations JSON')}</label>
                 <input id="pr_cfg" class="mono" value='[{"type":"value","name":"InternetGatewayDevice.ManagementServer.PeriodicInformInterval","value":"60"}]'>
               </div>
             </div>
           </details>
 
           <button type="button" class="btn btn-sm" data-action="save-acs-preset">
-            ${icon('save', 'icon-sm')} Simpan preset
+            ${icon('save', 'icon-sm')} ${t('Simpan preset')}
           </button>
         </div>
       </section>
@@ -241,24 +242,24 @@ function renderPresetsManager(presets) {
       <section class="acs-data">
         <div class="acs-pane-head">
           <div>
-            <h2>Preset tersimpan</h2>
-            <p>${presets.length} preset terdaftar</p>
+            <h2>${t('Preset tersimpan')}</h2>
+            <p>${t('{count} preset terdaftar', { count: presets.length })}</p>
           </div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Aksi</th>
-                <th>ID Preset</th>
-                <th>Weight</th>
-                <th>Events</th>
-                <th>Configurations</th>
+                <th>${t('Aksi')}</th>
+                <th>${t('ID Preset')}</th>
+                <th>${t('Weight')}</th>
+                <th>${t('Events')}</th>
+                <th>${t('Configurations')}</th>
               </tr>
             </thead>
             <tbody>
               ${presets.length === 0
-                ? '<tr><td colspan="5" class="empty-state">Belum ada preset.</td></tr>'
+                ? `<tr><td colspan="5" class="empty-state">${t('Belum ada preset.')}</td></tr>`
                 : rows}
             </tbody>
           </table>
@@ -272,33 +273,33 @@ function renderFiles(files) {
     <div class="acs-view">
       <div class="acs-pane-head">
         <div>
-          <h2>File firmware</h2>
-          <p>File yang tersimpan di endpoint NBI dan siap dikirim ke perangkat.</p>
+          <h2>${t('File firmware')}</h2>
+          <p>${t('File yang tersimpan di endpoint NBI dan siap dikirim ke perangkat.')}</p>
         </div>
-        <span class="page-count">${files.length} file</span>
+        <span class="page-count">${t('{count} file', { count: files.length })}</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Aksi</th>
-              <th>Filename</th>
-              <th>Type</th>
-              <th>OUI / Product</th>
-              <th>Version</th>
-              <th>Size</th>
+              <th>${t('Aksi')}</th>
+              <th>${t('Filename')}</th>
+              <th>${t('Type')}</th>
+              <th>${t('OUI / Product')}</th>
+              <th>${t('Version')}</th>
+              <th>${t('Size')}</th>
             </tr>
           </thead>
           <tbody>
             ${files.length === 0
-              ? '<tr><td colspan="6" class="empty-state">Unggah firmware melalui NBI: <code>PUT http://&lt;ip&gt;:7557/files/&lt;namafile&gt;</code></td></tr>'
+              ? `<tr><td colspan="6" class="empty-state">${t('Unggah firmware melalui NBI:')} <code>PUT http://&lt;ip&gt;:7557/files/&lt;namafile&gt;</code></td></tr>`
               : files.map((file) => `
                   <tr>
                     <td>
                       <button
                         type="button"
                         class="btn btn-ghost btn-sm btn-danger-ghost"
-                        title="Hapus"
+                        title="${t('Hapus')}"
                         data-action="delete-acs-item"
                         data-kind="files"
                         data-id="${esc(file._id)}">
@@ -309,7 +310,7 @@ function renderFiles(files) {
                     <td>${esc(file.file_type)}</td>
                     <td class="mono">${esc(file.oui)} ${esc(file.product_class)}</td>
                     <td class="mono">${esc(file.version)}</td>
-                    <td class="mono">${esc(file.size)} B</td>
+                    <td class="mono">${t('{size} B', { size: esc(file.size) })}</td>
                   </tr>`).join('')}
           </tbody>
         </table>
@@ -333,25 +334,25 @@ function renderTasks(tasksPage) {
     <div class="acs-view">
       <div class="acs-pane-head">
         <div>
-          <h2>Antrean task</h2>
-          <p>Aktivitas yang dijadwalkan atau sudah diproses ACS.</p>
+          <h2>${t('Antrean task')}</h2>
+          <p>${t('Aktivitas yang dijadwalkan atau sudah diproses ACS.')}</p>
         </div>
-        <span class="page-count">${total} task</span>
+        <span class="page-count">${t('{count} task', { count: total })}</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Waktu</th>
-              <th>Device</th>
-              <th>Task</th>
-              <th>Status</th>
-              <th>Result</th>
+              <th>${t('Waktu')}</th>
+              <th>${t('Device')}</th>
+              <th>${t('Task')}</th>
+              <th>${t('Status')}</th>
+              <th>${t('Result')}</th>
             </tr>
           </thead>
           <tbody>
             ${tasks.length === 0
-              ? '<tr><td colspan="5" class="empty-state">Belum ada task.</td></tr>'
+              ? `<tr><td colspan="5" class="empty-state">${t('Belum ada task.')}</td></tr>`
               : tasks.map((task) => `
                   <tr>
                     <td class="mono">${esc(task.created_at)}</td>
@@ -382,11 +383,11 @@ export async function renderAcs(view) {
   state.acsTaskPage = tasksPage.page || 1;
 
   const tabs = [
-    ['vparams', 'Virtual Parameters', vparams.length],
-    ['provisions', 'Provisions', provisions.length],
-    ['presets', 'Presets', presets.length],
-    ['files', 'Files', files.length],
-    ['tasks', 'Tasks', tasksPage.total || 0],
+    ['vparams', t('Virtual Parameters'), vparams.length],
+    ['provisions', t('Provisions'), provisions.length],
+    ['presets', t('Presets'), presets.length],
+    ['files', t('Files'), files.length],
+    ['tasks', t('Tasks'), tasksPage.total || 0],
   ];
 
   let body = '';
@@ -400,17 +401,17 @@ export async function renderAcs(view) {
     <div class="page acs-page">
       <header class="page-header">
         <div class="page-header-copy">
-          <h1>Otomasi &amp; provisioning</h1>
-          <p>Kelola virtual parameter, provision, preset, firmware, dan antrean task ACS.</p>
+          <h1>${t('Otomasi &amp; provisioning')}</h1>
+          <p>${t('Kelola virtual parameter, provision, preset, firmware, dan antrean task ACS.')}</p>
         </div>
         <div class="page-header-actions">
-          <span class="tag tag-on">NBI :7557 aktif</span>
+          <span class="tag tag-on">${t('NBI :7557 aktif')}</span>
         </div>
       </header>
 
       <section class="panel acs-panel">
         <div class="acs-tabs-wrap">
-          <nav class="acs-tabs" aria-label="Bagian ACS">
+          <nav class="acs-tabs" aria-label="${t('Bagian ACS')}">
             ${tabs.map(([key, label, count]) => `
               <button
                 type="button"

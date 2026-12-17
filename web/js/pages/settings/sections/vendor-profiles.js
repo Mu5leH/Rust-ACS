@@ -1,5 +1,6 @@
 import { icon } from '../../../core/icons.js';
 import { esc } from '../../../core/utils.js';
+import { t } from '../../../core/i18n.js';
 import {
   renderVendorDialog,
   setVendorProfilesCache,
@@ -22,8 +23,8 @@ function renderVendorProfileItem(profile) {
           <button
             type="button"
             class="btn btn-ghost btn-sm"
-            title="Edit vendor"
-            aria-label="Edit vendor ${esc(profile.name)}"
+            title="${t('Edit vendor')}"
+            aria-label="${t('Edit vendor {name}', { name: esc(profile.name) })}"
             data-action="open-vendor-dialog"
             data-id="${esc(profile.id)}">
             ${icon('edit', 'icon-sm')}
@@ -31,8 +32,8 @@ function renderVendorProfileItem(profile) {
           <button
             type="button"
             class="btn btn-ghost btn-sm btn-danger-ghost"
-            title="Hapus vendor"
-            aria-label="Hapus vendor ${esc(profile.name)}"
+            title="${t('Hapus vendor')}"
+            aria-label="${t('Hapus vendor {name}', { name: esc(profile.name) })}"
             data-action="delete-vendor-profile"
             data-id="${esc(profile.id)}"
             data-name="${esc(profile.name)}">
@@ -42,9 +43,9 @@ function renderVendorProfileItem(profile) {
       </div>
       ${rxPaths.slice(0, 2).map((path) => `<code>${esc(path)}</code>`).join('')}
       <div class="vendor-profile-meta">
-        <span>${matchCount} pola cocok</span>
-        <span>${rxPaths.length} path RX</span>
-        <span>${profile.vlan_paths?.length || 0} path VLAN</span>
+        <span>${t('{count} pola cocok', { count: matchCount })}</span>
+        <span>${t('{count} path RX', { count: rxPaths.length })}</span>
+        <span>${t('{count} path VLAN', { count: profile.vlan_paths?.length || 0 })}</span>
       </div>
     </div>`;
 }
@@ -56,19 +57,19 @@ export function renderVendorProfilesSection(profiles) {
     <section class="panel settings-span-12">
       <div class="panel-head">
         <div>
-          <h2>Profil vendor terpasang</h2>
-          <p>${profiles.length} profil siap dipakai untuk parsing parameter dan path TR-069 perangkat. Perubahan disimpan di database.</p>
+          <h2>${t('Profil vendor terpasang')}</h2>
+          <p>${t('{count} profil siap dipakai untuk parsing parameter dan path TR-069 perangkat. Perubahan disimpan di database.', { count: profiles.length })}</p>
         </div>
         <div class="row-wrap">
-          <span class="tag tag-info">${profiles.length} profil</span>
+          <span class="tag tag-info">${t('{count} profil', { count: profiles.length })}</span>
           <button type="button" class="btn btn-sm" data-action="open-vendor-dialog">
-            ${icon('plus', 'icon-sm')} Tambah vendor
+            ${icon('plus', 'icon-sm')} ${t('Tambah vendor')}
           </button>
         </div>
       </div>
       <div class="panel-body">
         ${profiles.length === 0
-          ? '<p class="empty-state">Belum ada profil vendor terpasang.</p>'
+          ? `<p class="empty-state">${t('Belum ada profil vendor terpasang.')}</p>`
           : `<div class="profile-grid">
               ${profiles.map(renderVendorProfileItem).join('')}
             </div>`}

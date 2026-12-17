@@ -146,6 +146,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 ### 3. Dashboard & UI Modern
 - Layout **sidebar + topbar**, **Dark / Light Mode** (light mode aksen coffee), mobile drawer.
 - **URL persistent**: `/dashboard`, `/devices`, `/devices/<id>?tab=wan`, `/faults`, `/acs?tab=tasks`, `/settings`, `/import`, `/profiles`; refresh tetap di halaman yang sama, Back/Forward browser berfungsi.
+- **Dua bahasa antarmuka**: Indonesia dan English, dapat diganti lewat tombol bahasa (ikon globe) di topbar maupun halaman login; pilihan tersimpan di browser.
 - **Halaman login `/login`** penuh (tanpa dashboard di belakang), redirect kembali ke halaman tujuan setelah login.
 - **Pagination server-side** untuk Perangkat, Tasks, Faults, dan parameter device.
 - **Tag langsung dari daftar perangkat** (dialog tambah tag, tampil di tabel/kartu; hapus dari detail).

@@ -1,4 +1,5 @@
 import { esc } from '../../../core/utils.js';
+import { t } from '../../../core/i18n.js';
 
 export function renderParamsTab({ params, editButton }) {
   const rows = params.map((param) => `
@@ -14,16 +15,16 @@ export function renderParamsTab({ params, editButton }) {
       id="paramFilterInput"
       class="input-search gap-bottom"
       type="search"
-      placeholder="Filter nama parameter TR-069..."
+      placeholder="${t('Filter nama parameter TR-069...')}"
       data-input="filter-params">
     <div class="table-wrap tall">
       <table id="pTable">
         <thead>
           <tr>
-            <th>Edit</th>
-            <th>Parameter Path</th>
-            <th>Value</th>
-            <th>Type</th>
+            <th>${t('Edit')}</th>
+            <th>${t('Parameter Path')}</th>
+            <th>${t('Value')}</th>
+            <th>${t('Type')}</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>

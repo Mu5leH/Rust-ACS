@@ -1,5 +1,6 @@
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
+import { t } from '../core/i18n.js';
 import { renderPagination } from '../core/pagination.js';
 import { state } from '../core/state.js';
 import { esc } from '../core/utils.js';
@@ -43,7 +44,7 @@ function renderFaultParams(entries) {
     const key = `${name}|${entry.code}|${entry.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const label = name || 'ParameterName kosong (perangkat tidak menyebutkan nama parameter)';
+    const label = name || t('ParameterName kosong (perangkat tidak menyebutkan nama parameter)');
     rows.push(`
       <div class="fault-param">
         <code>${esc(label)}</code>
@@ -60,7 +61,7 @@ function renderFaultDetail(detail, hasParams) {
   const pretty = raw.includes('<')
     ? raw.replace(/\r\n/g, '\n').replace(/>\s*</g, '>\n<')
     : raw;
-  const summary = hasParams ? 'Lihat detail fault XML' : 'Lihat detail';
+  const summary = hasParams ? t('Lihat detail fault XML') : t('Lihat detail');
   return `<details class="fault-detail"><summary>${summary}</summary><pre>${esc(pretty)}</pre></details>`;
 }
 
@@ -100,14 +101,14 @@ export async function renderFaults(view) {
     <div class="page faults-page">
       <header class="page-header">
         <div class="page-header-copy">
-          <h1>Riwayat fault</h1>
-          <p>Catatan kegagalan CWMP yang diterima dari perangkat terdaftar, termasuk parameter yang ditolak perangkat.</p>
+          <h1>${t('Riwayat fault')}</h1>
+          <p>${t('Catatan kegagalan CWMP yang diterima dari perangkat terdaftar, termasuk parameter yang ditolak perangkat.')}</p>
         </div>
         <div class="page-header-actions">
-          <span class="page-count">${total} catatan</span>
+          <span class="page-count">${t('{count} catatan', { count: total })}</span>
           ${total > 0
             ? `<button type="button" class="btn btn-danger btn-sm" data-action="clear-faults">
-                ${icon('trash', 'icon-sm')} Bersihkan riwayat
+                ${icon('trash', 'icon-sm')} ${t('Bersihkan riwayat')}
               </button>`
             : ''}
         </div>
@@ -115,15 +116,15 @@ export async function renderFaults(view) {
 
       <section class="panel panel-flush">
         ${total === 0
-          ? '<p class="empty-state good">Tidak ada fault tercatat.</p>'
+          ? `<p class="empty-state good">${t('Tidak ada fault tercatat.')}</p>`
           : `<div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Waktu</th>
-                    <th>Device</th>
-                    <th>Code</th>
-                    <th>Message / parameter</th>
+                    <th>${t('Waktu')}</th>
+                    <th>${t('Device')}</th>
+                    <th>${t('Code')}</th>
+                    <th>${t('Message / parameter')}</th>
                   </tr>
                 </thead>
                 <tbody>${rows}</tbody>

@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 const VENDOR_LIST_FIELDS = [
   // Pencocokan perangkat
   ['match_manufacturers', 'Match manufacturer', 'ZTE, Huawei'],
@@ -26,10 +28,10 @@ const VENDOR_LIST_FIELDS = [
 ];
 
 const VENDOR_FORM_GROUPS = [
-  ['Pencocokan perangkat', ['match_manufacturers', 'match_models', 'match_ouis']],
-  ['Path optik', ['rx_power_paths', 'tx_power_paths', 'temperature_paths', 'pon_mode_paths']],
+  [t('Pencocokan perangkat'), ['match_manufacturers', 'match_models', 'match_ouis']],
+  [t('Path optik'), ['rx_power_paths', 'tx_power_paths', 'temperature_paths', 'pon_mode_paths']],
   [
-    'WiFi & PPPoE',
+    t('WiFi & PPPoE'),
     [
       'wlan_ssid_paths',
       'wlan_password_paths',
@@ -39,7 +41,7 @@ const VENDOR_FORM_GROUPS = [
     ],
   ],
   [
-    'Jaringan & sistem',
+    t('Jaringan & sistem'),
     [
       'vlan_paths',
       'active_devices_paths',
@@ -77,7 +79,7 @@ function renderVendorListField(key) {
         data-vendor-field="${key}"
         rows="2"
         spellcheck="false"
-        placeholder="${field.placeholder || 'Satu path per baris'}"></textarea>
+        placeholder="${field.placeholder || t('Satu path per baris')}"></textarea>
     </div>`;
 }
 
@@ -87,10 +89,10 @@ export function renderVendorDialog() {
       <div class="tag-dialog-card vendor-dialog-card">
         <div class="tag-dialog-head">
           <div>
-            <h3 id="vendorDialogTitle">Tambah profil vendor</h3>
-            <p class="field-hint" id="vendorDialogHint">Satu baris satu nilai/path; koma juga bisa dipakai sebagai pemisah.</p>
+            <h3 id="vendorDialogTitle">${t('Tambah profil vendor')}</h3>
+            <p class="field-hint" id="vendorDialogHint">${t('Satu baris satu nilai/path; koma juga bisa dipakai sebagai pemisah.')}</p>
           </div>
-          <button type="button" class="tag-dialog-close" data-action="close-vendor-dialog" aria-label="Tutup dialog">
+          <button type="button" class="tag-dialog-close" data-action="close-vendor-dialog" aria-label="${t('Tutup dialog')}">
             <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
           </button>
         </div>
@@ -98,13 +100,13 @@ export function renderVendorDialog() {
         <div class="vendor-dialog-scroll">
           <div class="form-grid vendor-basic-grid">
             <div class="field">
-              <label for="vf_id">ID profil</label>
-              <input id="vf_id" data-vendor-field="id" autocomplete="off" spellcheck="false" placeholder="contoh: vendor-baru">
-              <p class="field-hint">Huruf, angka, '-' atau '_'. ID tidak dapat diubah saat edit.</p>
+              <label for="vf_id">${t('ID profil')}</label>
+              <input id="vf_id" data-vendor-field="id" autocomplete="off" spellcheck="false" placeholder="${t('contoh: vendor-baru')}">
+              <p class="field-hint">${t('Huruf, angka, \'-\' atau \'_\'. ID tidak dapat diubah saat edit.')}</p>
             </div>
             <div class="field">
-              <label for="vf_name">Nama profil</label>
-              <input id="vf_name" data-vendor-field="name" autocomplete="off" placeholder="contoh: Vendor ONT Indonesia">
+              <label for="vf_name">${t('Nama profil')}</label>
+              <input id="vf_name" data-vendor-field="name" autocomplete="off" placeholder="${t('contoh: Vendor ONT Indonesia')}">
             </div>
           </div>
 
@@ -119,8 +121,8 @@ export function renderVendorDialog() {
 
         <div class="form-error" id="vendorDialogError" role="alert"></div>
         <div class="tag-dialog-actions">
-          <button type="button" class="btn btn-ghost btn-sm" data-action="close-vendor-dialog">Batal</button>
-          <button type="button" class="btn btn-sm" id="vendorDialogSave" data-action="save-vendor-profile">Simpan profil</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="close-vendor-dialog">${t('Batal')}</button>
+          <button type="button" class="btn btn-sm" id="vendorDialogSave" data-action="save-vendor-profile">${t('Simpan profil')}</button>
         </div>
       </div>
     </dialog>`;
@@ -135,11 +137,11 @@ export function populateVendorDialog(profile) {
   const errorEl = document.getElementById('vendorDialogError');
   const saveBtn = document.getElementById('vendorDialogSave');
 
-  if (title) title.textContent = editing ? 'Edit profil vendor' : 'Tambah profil vendor';
+  if (title) title.textContent = editing ? t('Edit profil vendor') : t('Tambah profil vendor');
   if (hint) {
     hint.textContent = editing
-      ? 'Perbarui pencocokan perangkat atau path TR-069. ID profil dikunci.'
-      : 'Satu baris satu nilai/path; koma juga bisa dipakai sebagai pemisah.';
+      ? t('Perbarui pencocokan perangkat atau path TR-069. ID profil dikunci.')
+      : t('Satu baris satu nilai/path; koma juga bisa dipakai sebagai pemisah.');
   }
   if (idInput) {
     idInput.value = profile?.id || '';
@@ -147,7 +149,7 @@ export function populateVendorDialog(profile) {
   }
   if (nameInput) nameInput.value = profile?.name || '';
   if (errorEl) errorEl.textContent = '';
-  if (saveBtn) saveBtn.textContent = editing ? 'Simpan perubahan' : 'Simpan profil';
+  if (saveBtn) saveBtn.textContent = editing ? t('Simpan perubahan') : t('Simpan profil');
 
   for (const [key] of VENDOR_LIST_FIELDS) {
     const textarea = document.querySelector(`[data-vendor-field="${key}"]`);

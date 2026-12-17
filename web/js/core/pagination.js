@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 function pageWindow(page, totalPages) {
   if (totalPages <= 7) {
     return Array.from({ length: totalPages }, (_, index) => index + 1);
@@ -50,19 +52,19 @@ export function renderPagination({
   return `
     <div class="pagination-bar">
       <div class="pagination-info">
-        <span>Menampilkan <strong class="mono">${from}–${to}</strong> dari <strong class="mono">${total}</strong></span>
+        <span>${t('Menampilkan')} <strong class="mono">${from}–${to}</strong> ${t('dari')} <strong class="mono">${total}</strong></span>
         ${limitChange ? `
           <label class="page-size">
-            <span>Baris</span>
-            <select class="input-compact" data-change="${limitChange}" aria-label="Jumlah baris per halaman">
+            <span>${t('Baris')}</span>
+            <select class="input-compact" data-change="${limitChange}" aria-label="${t('Jumlah baris per halaman')}">
               ${limitOptions.map((option) => `
                 <option value="${option}" ${option === limit ? 'selected' : ''}>${option}</option>`).join('')}
             </select>
           </label>` : ''}
       </div>
 
-      <nav class="pager" aria-label="Navigasi halaman">
-        ${pageButton(safePage - 1, '‹', safePage <= 1, 'pager-edge', 'Halaman sebelumnya')}
+      <nav class="pager" aria-label="${t('Navigasi halaman')}">
+        ${pageButton(safePage - 1, '‹', safePage <= 1, 'pager-edge', t('Halaman sebelumnya'))}
         ${pageWindow(safePage, safeTotalPages).map((item) => {
           if (item === 'gap') return '<span class="pager-gap" aria-hidden="true">…</span>';
           return `
@@ -72,11 +74,11 @@ export function renderPagination({
               data-action="${action}"
               data-page="${item}"
               aria-current="${item === safePage ? 'page' : 'false'}"
-              aria-label="Halaman ${item}">
+              aria-label="${t('Halaman {page}', { page: item })}">
               ${item}
             </button>`;
         }).join('')}
-        ${pageButton(safePage + 1, '›', safePage >= safeTotalPages, 'pager-edge', 'Halaman berikutnya')}
+        ${pageButton(safePage + 1, '›', safePage >= safeTotalPages, 'pager-edge', t('Halaman berikutnya'))}
       </nav>
     </div>`;
 }

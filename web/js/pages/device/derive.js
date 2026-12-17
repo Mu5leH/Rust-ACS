@@ -1,3 +1,5 @@
+import { t } from '../../core/i18n.js';
+
 const WAN_VLAN_KEYS = [
   'X_CMCC_VLANIDMark',
   'X_ZTE-COM_VLANID',
@@ -211,14 +213,14 @@ export function getOpticalInfo(pmap, device) {
 }
 
 export function rxQuality(rx, thresholds = null) {
-  if (rx === null || rx === undefined) return { label: 'N/A', className: 'tag-warn' };
+  if (rx === null || rx === undefined) return { label: t('N/A'), className: 'tag-warn' };
   const optimal = thresholds?.optimal ?? -20;
   const good = thresholds?.good ?? -24;
   const alarm = thresholds?.alarm ?? -27;
-  if (rx > optimal) return { label: 'Optimal', className: 'tag-on' };
-  if (rx > good) return { label: 'Baik', className: 'tag-on' };
-  if (rx > alarm) return { label: 'Waspada', className: 'tag-warn' };
-  return { label: 'Kritis', className: 'tag-off' };
+  if (rx > optimal) return { label: t('Optimal'), className: 'tag-on' };
+  if (rx > good) return { label: t('Baik'), className: 'tag-on' };
+  if (rx > alarm) return { label: t('Waspada'), className: 'tag-warn' };
+  return { label: t('Kritis'), className: 'tag-off' };
 }
 
 export function formatDbm(value, signed = false) {
@@ -418,7 +420,7 @@ export function bandBreakdownHtml(clientsByBand) {
     <span class="band-item">
       <span class="band-label">${label}:</span>
       <strong class="band-count">${count}</strong>
-      <span class="band-unit">client</span>
+      <span class="band-unit">${t('client')}</span>
     </span>`;
 
   return `<span class="band-breakdown">${item('2.4 GHz', count24)}${item('5 GHz', count5)}</span>`;

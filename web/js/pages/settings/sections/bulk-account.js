@@ -1,13 +1,14 @@
 import { esc } from '../../../core/utils.js';
 import { icon } from '../../../core/icons.js';
+import { t } from '../../../core/i18n.js';
 
 function targetOptions(profiles, selected) {
   const target = selected || 'online';
   return `
-    <option value="online" ${target === 'online' ? 'selected' : ''}>Hanya ONT online (&lt; 10 menit)</option>
-    <option value="all" ${target === 'all' ? 'selected' : ''}>Semua ONT terdaftar (online + offline)</option>
+    <option value="online" ${target === 'online' ? 'selected' : ''}>${t('Hanya ONT online (< 10 menit)')}</option>
+    <option value="all" ${target === 'all' ? 'selected' : ''}>${t('Semua ONT terdaftar (online + offline)')}</option>
     ${profiles.map((profile) => `
-      <option value="${esc(profile.id)}" ${target === profile.id ? 'selected' : ''}>Khusus vendor: ${esc(profile.name)}</option>`).join('')}`;
+      <option value="${esc(profile.id)}" ${target === profile.id ? 'selected' : ''}>${t('Khusus vendor: {name}', { name: esc(profile.name) })}</option>`).join('')}`;
 }
 
 function renderRolePanel(role, settings, profiles) {
@@ -18,8 +19,8 @@ function renderRolePanel(role, settings, profiles) {
   const username = isSuper ? settings.bulk_superuser_user : settings.bulk_user_user;
   const password = isSuper ? settings.bulk_superuser_pass : settings.bulk_user_pass;
   const auto = isSuper ? settings.bulk_superuser_auto : settings.bulk_user_auto;
-  const roleTitle = isSuper ? 'SuperAdmin' : 'User Biasa';
-  const roleDesc = isSuper ? 'Akun admin penuh web GUI ONT' : 'Akun pengguna biasa web GUI ONT';
+  const roleTitle = isSuper ? t('SuperAdmin') : t('User Biasa');
+  const roleDesc = isSuper ? t('Akun admin penuh web GUI ONT') : t('Akun pengguna biasa web GUI ONT');
   const action = isSuper ? 'run-bulk-su' : 'run-bulk-ru';
   const buttonId = isSuper ? 'btnRunBulkSu' : 'btnRunBulkRu';
   const resultId = isSuper ? 'bulkSuResult' : 'bulkRuResult';
@@ -34,37 +35,37 @@ function renderRolePanel(role, settings, profiles) {
           <small>${roleDesc}</small>
         </div>
         <span class="tag ${enabled ? 'tag-on' : 'tag-warn'}" id="${statusId}">
-          ${enabled ? 'Aktif' : 'Nonaktif'}
+          ${enabled ? t('Aktif') : t('Nonaktif')}
         </span>
       </div>
 
       <div class="form-grid mb-12">
         <div class="field">
-          <label for="s_${prefix}_enabled">Status fitur</label>
+          <label for="s_${prefix}_enabled">${t('Status fitur')}</label>
           <select id="s_${prefix}_enabled" data-change="${toggleAction}">
-            <option value="false" ${!enabled ? 'selected' : ''}>Nonaktif (terkunci aman)</option>
-            <option value="true" ${enabled ? 'selected' : ''}>Aktif - siap dijalankan</option>
+            <option value="false" ${!enabled ? 'selected' : ''}>${t('Nonaktif (terkunci aman)')}</option>
+            <option value="true" ${enabled ? 'selected' : ''}>${t('Aktif - siap dijalankan')}</option>
           </select>
         </div>
         <div class="field">
-          <label for="s_${prefix}_target">Target perangkat ONU</label>
+          <label for="s_${prefix}_target">${t('Target perangkat ONU')}</label>
           <select id="s_${prefix}_target">${targetOptions(profiles, target)}</select>
         </div>
         <div class="field">
-          <label for="s_${prefix}_user">Username ${roleTitle} baru (opsional)</label>
+          <label for="s_${prefix}_user">${t('Username {role} baru (opsional)', { role: roleTitle })}</label>
           <input
             id="s_${prefix}_user"
             class="mono"
-            placeholder="Kosongkan jika hanya ubah password"
+            placeholder="${t('Kosongkan jika hanya ubah password')}"
             value="${esc(username || '')}">
         </div>
         <div class="field">
-          <label for="s_${prefix}_pass">Password ${roleTitle} baru</label>
+          <label for="s_${prefix}_pass">${t('Password {role} baru', { role: roleTitle })}</label>
           <input
             id="s_${prefix}_pass"
             type="password"
             class="mono"
-            placeholder="Masukkan password ${roleTitle} baru"
+            placeholder="${t('Masukkan password {role} baru', { role: roleTitle })}"
             value="${esc(password || '')}">
         </div>
       </div>
@@ -73,16 +74,16 @@ function renderRolePanel(role, settings, profiles) {
         <div class="settings-options">
           <label class="checkbox-row">
             <input type="checkbox" id="s_${prefix}_auto" ${auto === 'true' ? 'checked' : ''}>
-            <span><strong>Auto-terapkan saat ONT baru / reboot</strong> (BOOTSTRAP/BOOT)</span>
+            <span>${t('<strong>Auto-terapkan saat ONT baru / reboot</strong> (BOOTSTRAP/BOOT)')}</span>
           </label>
           <label class="checkbox-row">
             <input type="checkbox" id="s_${prefix}_summon" checked>
-            <span>Langsung <strong>Summon</strong> ONT online di background</span>
+            <span>${t('Langsung <strong>Summon</strong> ONT online di background')}</span>
           </label>
         </div>
         <div class="row-wrap">
           <button type="button" class="btn btn-ghost btn-sm" data-action="save-settings">
-            ${icon('save', 'icon-sm')} Simpan
+            ${icon('save', 'icon-sm')} ${t('Simpan')}
           </button>
           <button
             type="button"
@@ -90,7 +91,7 @@ function renderRolePanel(role, settings, profiles) {
             id="${buttonId}"
             data-action="${action}"
             ${enabled ? '' : 'disabled'}>
-            ${icon('zap', 'icon-sm')} Jalankan massal
+            ${icon('zap', 'icon-sm')} ${t('Jalankan massal')}
           </button>
         </div>
       </div>
@@ -103,14 +104,14 @@ export function renderBulkAccountSection(settings, profiles) {
     <section class="panel settings-span-6" data-bulk-account>
       <div class="panel-head">
         <div>
-          <h2>Ganti akun login ONT massal</h2>
-          <p>Pilih SuperAdmin atau User Biasa, lalu ubah username/password massal. Path TR-069 dideteksi otomatis untuk ZTE, Huawei, FiberHome, CIOT/ZICG, dan Nokia.</p>
+          <h2>${t('Ganti akun login ONT massal')}</h2>
+          <p>${t('Pilih SuperAdmin atau User Biasa, lalu ubah username/password massal. Path TR-069 dideteksi otomatis untuk ZTE, Huawei, FiberHome, CIOT/ZICG, dan Nokia.')}</p>
         </div>
-        <span class="tag tag-info">2 role</span>
+        <span class="tag tag-info">${t('2 role')}</span>
       </div>
 
       <div class="panel-body">
-        <div class="bulk-role-switch" role="tablist" aria-label="Jenis akun yang diubah">
+        <div class="bulk-role-switch" role="tablist" aria-label="${t('Jenis akun yang diubah')}">
           <button
             type="button"
             class="bulk-role-btn active"
@@ -119,7 +120,7 @@ export function renderBulkAccountSection(settings, profiles) {
             role="tab"
             aria-selected="true">
             <span class="bulk-role-icon">${icon('key', 'icon-sm')}</span>
-            <span><strong>SuperAdmin</strong><small>Admin penuh ONT</small></span>
+            <span><strong>${t('SuperAdmin')}</strong><small>${t('Admin penuh ONT')}</small></span>
           </button>
           <button
             type="button"
@@ -129,7 +130,7 @@ export function renderBulkAccountSection(settings, profiles) {
             role="tab"
             aria-selected="false">
             <span class="bulk-role-icon">${icon('user', 'icon-sm')}</span>
-            <span><strong>User Biasa</strong><small>Akun pengguna ONT</small></span>
+            <span><strong>${t('User Biasa')}</strong><small>${t('Akun pengguna ONT')}</small></span>
           </button>
         </div>
 

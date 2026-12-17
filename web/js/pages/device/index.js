@@ -2,6 +2,7 @@ import { api } from '../../core/api.js';
 import { icon } from '../../core/icons.js';
 import { state } from '../../core/state.js';
 import { esc, formatUptime, isOnline } from '../../core/utils.js';
+import { t } from '../../core/i18n.js';
 import { createDeviceContext } from './context.js';
 import { bandBreakdownHtml, formatDbm } from './derive.js';
 import { renderSummaryTab } from './tabs/summary.js';
@@ -56,7 +57,7 @@ export async function renderDeviceDetail(view) {
     view.innerHTML = `
       <div class="detail-shell">
         <div class="detail-empty-card">
-          <p class="empty-state">Perangkat tidak ditemukan.</p>
+          <p class="empty-state">${t('Perangkat tidak ditemukan.')}</p>
         </div>
       </div>`;
     return;
@@ -71,9 +72,9 @@ export async function renderDeviceDetail(view) {
     view.innerHTML = `
       <div class="detail-shell">
         <div class="detail-empty-card">
-          <p class="empty-state">Perangkat tidak ditemukan.</p>
+          <p class="empty-state">${t('Perangkat tidak ditemukan.')}</p>
           <button type="button" class="detail-action-btn" data-action="go" data-page="devices">
-            ${icon('back', 'icon-sm')} Kembali
+            ${icon('back', 'icon-sm')} ${t('Kembali')}
           </button>
         </div>
       </div>`;
@@ -83,7 +84,9 @@ export async function renderDeviceDetail(view) {
   const context = createDeviceContext(device, params, tasks, response.thresholds);
   const { optical, wifi } = context;
   const online = isOnline(device.last_inform);
-  const txPowerLabel = optical.tx != null ? `TX ${formatDbm(optical.tx, true)}` : 'TX -';
+  const txPowerLabel = optical.tx != null
+    ? t('TX {value}', { value: formatDbm(optical.tx, true) })
+    : t('TX -');
   const rxTone = optical.rx == null
     ? ''
     : optical.rx <= context.thresholds.alarm
@@ -101,14 +104,14 @@ export async function renderDeviceDetail(view) {
             <button
               type="button"
               class="detail-back-btn"
-              title="Kembali ke daftar perangkat"
-              aria-label="Kembali ke daftar perangkat"
+              title="${t('Kembali ke daftar perangkat')}"
+              aria-label="${t('Kembali ke daftar perangkat')}"
               data-action="go"
               data-page="devices">
               ${icon('back')}
             </button>
             <div class="detail-hero-text">
-              <h1 class="detail-hero-title">Device Detail</h1>
+              <h1 class="detail-hero-title">${t('Device Detail')}</h1>
               <p class="detail-hero-sub">
                 <span class="mono">${esc(device.serial_number || device.id)}</span>
                 <span class="detail-dot">·</span>
@@ -119,13 +122,13 @@ export async function renderDeviceDetail(view) {
           <div class="detail-hero-right">
             <span class="detail-status ${online ? 'online' : 'offline'}">
               <span class="detail-status-dot" aria-hidden="true"></span>
-              ${online ? 'Online' : 'Offline'}
+              ${online ? t('Online') : t('Offline')}
             </span>
             <button
               type="button"
               class="detail-icon-btn"
-              title="Muat ulang detail perangkat"
-              aria-label="Muat ulang detail perangkat"
+              title="${t('Muat ulang detail perangkat')}"
+              aria-label="${t('Muat ulang detail perangkat')}"
               data-action="reload-page">
               ${icon('refresh')}
             </button>
@@ -134,18 +137,18 @@ export async function renderDeviceDetail(view) {
       </section>
 
       <div class="detail-actions">
-        ${actionButton('summon-device', 'Summon', 'zap', device.id, 'primary', 'Kirim Connection Request ke perangkat')}
-        ${actionButton('refresh-device', 'Refresh Parameters', 'refresh', device.id, '', 'Antrekan Refresh Parameters saat Inform')}
-        ${actionButton('full-scan-device', 'Full scan', 'scan', device.id, '', 'Tarik seluruh pohon parameter')}
-        ${actionButton('push-firmware', 'Firmware', 'upload', device.id, '', 'Kirim URL firmware ke perangkat')}
-        ${actionButton('reboot-device', 'Reboot', 'power', device.id, '', 'Reboot ONT')}
-        ${actionButton('factory-reset-device', 'Factory reset', 'alert', device.id, '', 'Factory reset ONT')}
+        ${actionButton('summon-device', t('Summon'), 'zap', device.id, 'primary', t('Kirim Connection Request ke perangkat'))}
+        ${actionButton('refresh-device', t('Refresh Parameters'), 'refresh', device.id, '', t('Antrekan Refresh Parameters saat Inform'))}
+        ${actionButton('full-scan-device', t('Full scan'), 'scan', device.id, '', t('Tarik seluruh pohon parameter'))}
+        ${actionButton('push-firmware', t('Firmware'), 'upload', device.id, '', t('Kirim URL firmware ke perangkat'))}
+        ${actionButton('reboot-device', t('Reboot'), 'power', device.id, '', t('Reboot ONT'))}
+        ${actionButton('factory-reset-device', t('Factory reset'), 'alert', device.id, '', t('Factory reset ONT'))}
       </div>
 
-      <section class="detail-metrics" aria-label="Ringkasan metrik perangkat">
+      <section class="detail-metrics" aria-label="${t('Ringkasan metrik perangkat')}">
         <article class="detail-metric">
           <div class="detail-metric-label">
-            <span>Optical power</span>
+            <span>${t('Optical power')}</span>
             ${icon('signal', 'icon-sm')}
           </div>
           <div class="detail-metric-value ${rxTone}">
@@ -155,19 +158,21 @@ export async function renderDeviceDetail(view) {
         </article>
         <article class="detail-metric">
           <div class="detail-metric-label">
-            <span>Suhu transceiver</span>
+            <span>${t('Suhu transceiver')}</span>
             ${icon('therm', 'icon-sm')}
           </div>
           <div class="detail-metric-value">
             ${optical.temperature != null ? `${esc(Number(optical.temperature).toFixed(1))} °C` : '-'}
           </div>
           <div class="detail-metric-note">
-            ${optical.biasCurrent != null ? `Bias ${esc(Number(optical.biasCurrent).toFixed(2))} mA` : 'Bias -'}
+            ${optical.biasCurrent != null
+              ? t('Bias {value} mA', { value: esc(Number(optical.biasCurrent).toFixed(2)) })
+              : t('Bias -')}
           </div>
         </article>
         <article class="detail-metric">
           <div class="detail-metric-label">
-            <span>Client WiFi aktif</span>
+            <span>${t('Client WiFi aktif')}</span>
             ${icon('users', 'icon-sm')}
           </div>
           <div class="detail-metric-value text-info">${esc(wifi.activeClientCount)}</div>
@@ -175,7 +180,7 @@ export async function renderDeviceDetail(view) {
         </article>
         <article class="detail-metric">
           <div class="detail-metric-label">
-            <span>Uptime / PON mode</span>
+            <span>${t('Uptime / PON mode')}</span>
             ${icon('clock', 'icon-sm')}
           </div>
           <div class="detail-metric-value">${formatUptime(device.uptime_seconds)}</div>
@@ -184,15 +189,15 @@ export async function renderDeviceDetail(view) {
       </section>
 
       <section class="detail-tabs-card">
-        <div class="detail-tabs" role="tablist" aria-label="Bagian detail perangkat">
-          ${tabButton('summary', 'Summary', 'grid', state.tab)}
-          ${tabButton('wan', 'WAN', 'globe', state.tab)}
-          ${tabButton('wlan', 'WLAN', 'wifi', state.tab)}
-          ${tabButton('lan', 'LAN', 'lan', state.tab)}
-          ${tabButton('user', 'User', 'key', state.tab)}
-          ${tabButton('diag', 'Diagnostik', 'radio', state.tab)}
-          ${tabButton('params', 'Semua parameter', 'list', state.tab, params.length)}
-          ${tabButton('tasks', 'Tasks', 'check', state.tab, tasks.length)}
+        <div class="detail-tabs" role="tablist" aria-label="${t('Bagian detail perangkat')}">
+          ${tabButton('summary', t('Summary'), 'grid', state.tab)}
+          ${tabButton('wan', t('WAN'), 'globe', state.tab)}
+          ${tabButton('wlan', t('WLAN'), 'wifi', state.tab)}
+          ${tabButton('lan', t('LAN'), 'lan', state.tab)}
+          ${tabButton('user', t('User'), 'key', state.tab)}
+          ${tabButton('diag', t('Diagnostik'), 'radio', state.tab)}
+          ${tabButton('params', t('Semua parameter'), 'list', state.tab, params.length)}
+          ${tabButton('tasks', t('Tasks'), 'check', state.tab, tasks.length)}
         </div>
         <div id="tabBody" class="detail-tab-content"></div>
       </section>

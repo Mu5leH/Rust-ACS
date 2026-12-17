@@ -1,3 +1,5 @@
+import { translateServerText } from './i18n.js';
+
 export const $ = (selector) => document.querySelector(selector);
 
 let toastTimer;
@@ -45,6 +47,12 @@ export async function api(url, options = {}) {
     data = await response.json();
   } catch (_) {
     data = {};
+  }
+
+  if (data && typeof data === 'object') {
+    for (const key of ['error', 'message', 'summon']) {
+      if (typeof data[key] === 'string') data[key] = translateServerText(data[key]);
+    }
   }
 
   if (response.status === 401 && !url.startsWith('/api/auth/')) {

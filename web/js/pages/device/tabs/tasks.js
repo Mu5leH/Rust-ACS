@@ -1,4 +1,5 @@
 import { esc } from '../../../core/utils.js';
+import { t } from '../../../core/i18n.js';
 
 export function renderTasksTab({ tasks }) {
   return `
@@ -6,15 +7,15 @@ export function renderTasksTab({ tasks }) {
       <table>
         <thead>
           <tr>
-            <th>Waktu</th>
-            <th>Task</th>
-            <th>Status</th>
-            <th>Hasil</th>
+            <th>${t('Waktu')}</th>
+            <th>${t('Task')}</th>
+            <th>${t('Status')}</th>
+            <th>${t('Hasil')}</th>
           </tr>
         </thead>
         <tbody>
           ${tasks.length === 0
-            ? '<tr><td colspan="4" class="empty-state">Belum ada task untuk perangkat ini.</td></tr>'
+            ? `<tr><td colspan="4" class="empty-state">${t('Belum ada task untuk perangkat ini.')}</td></tr>`
             : tasks.map((task) => `
                 <tr>
                   <td class="mono">${esc(task.created_at)}</td>

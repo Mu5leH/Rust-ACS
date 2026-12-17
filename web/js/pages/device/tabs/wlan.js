@@ -1,5 +1,6 @@
 import { esc } from '../../../core/utils.js';
 import { icon } from '../../../core/icons.js';
+import { t } from '../../../core/i18n.js';
 import {
   bandBreakdownHtml,
   formatClientRate,
@@ -43,7 +44,7 @@ export function renderWlanTab({ device, params, editCell }) {
         <td>
           <strong>WLAN ${wlan.idx}</strong>
           <small class="muted"> ${esc(shortBand(wlan.band))}</small>
-          ${wlan.synthetic ? '<span class="tag tag-warn">Belum aktif</span>' : ''}
+          ${wlan.synthetic ? `<span class="tag tag-warn">${t('Belum aktif')}</span>` : ''}
         </td>
         <td>${editCell(wlan.base + '.Enable', wlan.leaves.Enable)}</td>
         <td>${editCell(wlan.base + '.SSID', wlan.leaves.SSID)}</td>
@@ -63,7 +64,7 @@ export function renderWlanTab({ device, params, editCell }) {
 
   const hasHostFallback = associated.some((item) => item.fromHost);
   const assocRows = associated.map((item) => {
-    const displayName = item.name || item.hostName || (item.fromHost ? 'Tanpa nama' : '-');
+    const displayName = item.name || item.hostName || (item.fromHost ? t('Tanpa nama') : '-');
     const rssi = item.rssi !== '' ? `${item.rssi} dBm` : '-';
     const snr = item.snr !== '' ? `${item.snr} dB` : '-';
 
@@ -71,7 +72,7 @@ export function renderWlanTab({ device, params, editCell }) {
       <tr>
         <td><strong>${esc(displayName)}</strong></td>
         <td>
-          <strong>${item.wlan != null ? `WLAN ${esc(item.wlan)}` : 'WiFi host'}</strong>
+          <strong>${item.wlan != null ? `WLAN ${esc(item.wlan)}` : t('WiFi host')}</strong>
           <small class="muted">${esc(item.ssid || '-')} · ${esc(shortBand(item.radio))}</small>
         </td>
         <td class="mono">${esc(item.mac)}</td>
@@ -80,7 +81,7 @@ export function renderWlanTab({ device, params, editCell }) {
         <td class="mono">${esc(snr)}</td>
         <td class="mono">${esc(item.mode || '-')}</td>
         <td class="mono">${esc(formatClientRate(item.rate))}</td>
-        <td>${item.isConnected ? '<span class="tag tag-on">Connected</span>' : esc(item.auth || '-')}</td>
+        <td>${item.isConnected ? `<span class="tag tag-on">${t('Connected')}</span>` : esc(item.auth || '-')}</td>
       </tr>`;
   }).join('');
 
@@ -90,63 +91,63 @@ export function renderWlanTab({ device, params, editCell }) {
   return `
     <div class="row-between gap-bottom">
       <div>
-        <strong>SSID / WLAN (${wlans.length} slot)</strong>
+        <strong>${t('SSID / WLAN ({count} slot)', { count: wlans.length })}</strong>
         <div class="muted fs-115 wlan-summary">
-          <span>${wifi.activeWlans.length} SSID aktif · ${associated.length} client</span>
+          <span>${t('{ssidCount} SSID aktif · {clientCount} client', { ssidCount: wifi.activeWlans.length, clientCount: associated.length })}</span>
           ${bandSummary}
         </div>
       </div>
       <div class="row-wrap">
         <button type="button" class="btn btn-sm" data-action="toggle-panel" data-target="quickWlanBox">
-          ${icon('zap', 'icon-sm')} Quick setup hotspot / SSID
+          ${icon('zap', 'icon-sm')} ${t('Quick setup hotspot / SSID')}
         </button>
         <button type="button" class="btn btn-ghost btn-sm" data-action="refresh-device" data-id="${esc(device.id)}">
-          ${icon('refresh', 'icon-sm')} Refresh WLAN
+          ${icon('refresh', 'icon-sm')} ${t('Refresh WLAN')}
         </button>
       </div>
     </div>
 
     <div class="subpanel" id="quickWlanBox" hidden>
       <div class="row-between gap-bottom">
-        <h4>Quick setup SSID / hotspot</h4>
-        <button type="button" class="chip" data-action="fill-hotspot-preset">Preset hotspot WLAN 2 (terbuka)</button>
+        <h4>${t('Quick setup SSID / hotspot')}</h4>
+        <button type="button" class="chip" data-action="fill-hotspot-preset">${t('Preset hotspot WLAN 2 (terbuka)')}</button>
       </div>
       <div class="form-grid gap-bottom">
         <div class="field">
-          <label for="qw_slot">Slot WLAN</label>
+          <label for="qw_slot">${t('Slot WLAN')}</label>
           <select id="qw_slot">${wlanOptions}</select>
         </div>
         <div class="field">
-          <label for="qw_en">Status</label>
+          <label for="qw_en">${t('Status')}</label>
           <select id="qw_en">
-            <option value="true">Aktif</option>
-            <option value="false">Nonaktif</option>
+            <option value="true">${t('Aktif')}</option>
+            <option value="false">${t('Nonaktif')}</option>
           </select>
         </div>
         <div class="field">
-          <label for="qw_ssid">Nama SSID</label>
-          <input id="qw_ssid" placeholder="mis. HOTSPOT-ONT">
+          <label for="qw_ssid">${t('Nama SSID')}</label>
+          <input id="qw_ssid" placeholder="${t('mis. HOTSPOT-ONT')}">
         </div>
         <div class="field">
-          <label for="qw_sec">Security (BeaconType)</label>
+          <label for="qw_sec">${t('Security (BeaconType)')}</label>
           <select id="qw_sec">
-            <option value="None">None (Open / hotspot voucher)</option>
-            <option value="WPAand11i">WPA/WPA2-PSK (WPAand11i)</option>
-            <option value="11i">WPA2-PSK (11i)</option>
-            <option value="Basic">Basic (Open ZTE lama)</option>
+            <option value="None">${t('None (Open / hotspot voucher)')}</option>
+            <option value="WPAand11i">${t('WPA/WPA2-PSK (WPAand11i)')}</option>
+            <option value="11i">${t('WPA2-PSK (11i)')}</option>
+            <option value="Basic">${t('Basic (Open ZTE lama)')}</option>
           </select>
         </div>
         <div class="field">
-          <label for="qw_pass">Password (kosongkan jika open)</label>
-          <input id="qw_pass" class="mono" placeholder="Minimal 8 karakter">
+          <label for="qw_pass">${t('Password (kosongkan jika open)')}</label>
+          <input id="qw_pass" class="mono" placeholder="${t('Minimal 8 karakter')}">
         </div>
       </div>
       <div class="row-wrap">
         <button type="button" class="btn btn-sm" data-action="submit-quick-wlan" data-id="${esc(device.id)}">
-          Terapkan &amp; Summon
+          ${t('Terapkan & Summon')}
         </button>
         <button type="button" class="btn btn-ghost btn-sm" data-action="toggle-panel" data-target="quickWlanBox">
-          Tutup
+          ${t('Tutup')}
         </button>
       </div>
     </div>
@@ -155,47 +156,47 @@ export function renderWlanTab({ device, params, editCell }) {
       <table>
         <thead>
           <tr>
-            <th>Slot</th>
-            <th>Enable</th>
-            <th>SSID Name</th>
-            <th>Password (KeyPassphrase)</th>
-            <th>Security (BeaconType)</th>
-            <th>Channel</th>
-            <th>TX Power</th>
-            <th>Clients</th>
-            <th>BSSID</th>
+            <th>${t('Slot')}</th>
+            <th>${t('Enable')}</th>
+            <th>${t('SSID Name')}</th>
+            <th>${t('Password (KeyPassphrase)')}</th>
+            <th>${t('Security (BeaconType)')}</th>
+            <th>${t('Channel')}</th>
+            <th>${t('TX Power')}</th>
+            <th>${t('Clients')}</th>
+            <th>${t('BSSID')}</th>
           </tr>
         </thead>
         <tbody>
           ${wlans.length === 0
-            ? '<tr><td colspan="9" class="empty-state">Belum ada slot WLAN. Refresh perangkat untuk menarik data.</td></tr>'
+            ? `<tr><td colspan="9" class="empty-state">${t('Belum ada slot WLAN. Refresh perangkat untuk menarik data.')}</td></tr>`
             : wlanRows}
         </tbody>
       </table>
     </div>
 
-    <h4 class="mb-10">Perangkat WiFi terhubung (${associated.length})</h4>
+    <h4 class="mb-10">${t('Perangkat WiFi terhubung ({count})', { count: associated.length })}</h4>
     ${hasHostFallback
-      ? '<div class="muted fs-115 gap-bottom">RSSI, SNR, mode, dan rate tidak tersedia dari perangkat ini karena ONT hanya mengirim daftar host WiFi (bukan subtree AssociatedDevice).</div>'
+      ? `<div class="muted fs-115 gap-bottom">${t('RSSI, SNR, mode, dan rate tidak tersedia dari perangkat ini karena ONT hanya mengirim daftar host WiFi (bukan subtree AssociatedDevice).')}</div>`
       : ''}
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Nama Client</th>
-            <th>SSID / Band</th>
-            <th>MAC Address</th>
-            <th>IP Address</th>
-            <th>RSSI</th>
-            <th>SNR</th>
-            <th>Mode</th>
-            <th>Rate</th>
-            <th>Auth State</th>
+            <th>${t('Nama Client')}</th>
+            <th>${t('SSID / Band')}</th>
+            <th>${t('MAC Address')}</th>
+            <th>${t('IP Address')}</th>
+            <th>${t('RSSI')}</th>
+            <th>${t('SNR')}</th>
+            <th>${t('Mode')}</th>
+            <th>${t('Rate')}</th>
+            <th>${t('Auth State')}</th>
           </tr>
         </thead>
         <tbody>
           ${associated.length === 0
-            ? '<tr><td colspan="9" class="empty-state">Tidak ada perangkat WiFi terhubung saat ini.</td></tr>'
+            ? `<tr><td colspan="9" class="empty-state">${t('Tidak ada perangkat WiFi terhubung saat ini.')}</td></tr>`
             : assocRows}
         </tbody>
       </table>

@@ -1,5 +1,6 @@
 import { icon } from '../../core/icons.js';
 import { esc } from '../../core/utils.js';
+import { t } from '../../core/i18n.js';
 import {
   collectPortMappings,
   collectWanSlots,
@@ -18,7 +19,7 @@ export function createDeviceContext(device, params, tasks, thresholds = null) {
     <button
       type="button"
       class="edit-button"
-      title="Edit ${esc(path)}"
+      title="${t('Edit {path}', { path: esc(path) })}"
       data-action="edit-param"
       data-id="${esc(device.id)}"
       data-path="${esc(path)}"

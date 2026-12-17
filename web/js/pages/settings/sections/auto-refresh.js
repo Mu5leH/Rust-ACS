@@ -1,20 +1,21 @@
 import { esc } from '../../../core/utils.js';
 import { icon } from '../../../core/icons.js';
+import { t } from '../../../core/i18n.js';
 
 const REFRESH_MODULES = [
-  ['wan', '<strong>WAN &amp; optik</strong> (RX/TX, suhu, PPPoE, IP)'],
-  ['wlan', '<strong>WiFi / WLAN</strong> (SSID, security, client WiFi)'],
-  ['lan', '<strong>LAN &amp; port Ethernet</strong> (DHCP, LAN 1-4)'],
-  ['hosts', '<strong>Host / client LAN</strong> (daftar perangkat)'],
-  ['device_info', '<strong>Device info</strong> (uptime, firmware, CPU/mem)'],
-  ['user', '<strong>Akun web GUI</strong> (auto-skip jika tidak ada)'],
+  ['wan', t('<strong>WAN & optik</strong> (RX/TX, suhu, PPPoE, IP)')],
+  ['wlan', t('<strong>WiFi / WLAN</strong> (SSID, security, client WiFi)')],
+  ['lan', t('<strong>LAN & port Ethernet</strong> (DHCP, LAN 1-4)')],
+  ['hosts', t('<strong>Host / client LAN</strong> (daftar perangkat)')],
+  ['device_info', t('<strong>Device info</strong> (uptime, firmware, CPU/mem)')],
+  ['user', t('<strong>Akun web GUI</strong> (auto-skip jika tidak ada)')],
 ];
 
 const INTERVAL_PRESETS = [
-  [60, '1m'],
-  [180, '3m'],
-  [300, '5m'],
-  [600, '10m'],
+  [60, t('1m')],
+  [180, t('3m')],
+  [300, t('5m')],
+  [600, t('10m')],
 ];
 
 export function renderAutoRefreshSection(settings) {
@@ -30,25 +31,25 @@ export function renderAutoRefreshSection(settings) {
     <section class="panel settings-span-7">
       <div class="panel-head">
         <div>
-          <h2>Refresh otomatis &amp; periodic Inform</h2>
-          <p>Atur data yang ditarik setiap perangkat mengirim Inform berkala.</p>
+          <h2>${t('Refresh otomatis & periodic Inform')}</h2>
+          <p>${t('Atur data yang ditarik setiap perangkat mengirim Inform berkala.')}</p>
         </div>
         <span class="tag ${autoRefreshOn ? 'tag-on' : 'tag-warn'}">
-          ${autoRefreshOn ? 'Auto-refresh aktif' : 'Auto-refresh nonaktif'}
+          ${autoRefreshOn ? t('Auto-refresh aktif') : t('Auto-refresh nonaktif')}
         </span>
       </div>
 
       <div class="panel-body">
         <div class="form-grid mb-12">
           <div class="field">
-            <label for="s_ar_enabled">Status auto-refresh saat Inform</label>
+            <label for="s_ar_enabled">${t('Status auto-refresh saat Inform')}</label>
             <select id="s_ar_enabled">
-              <option value="true" ${autoRefreshOn ? 'selected' : ''}>Aktif (tarik data otomatis)</option>
-              <option value="false" ${!autoRefreshOn ? 'selected' : ''}>Nonaktif (hanya manual refresh)</option>
+              <option value="true" ${autoRefreshOn ? 'selected' : ''}>${t('Aktif (tarik data otomatis)')}</option>
+              <option value="false" ${!autoRefreshOn ? 'selected' : ''}>${t('Nonaktif (hanya manual refresh)')}</option>
             </select>
           </div>
           <div class="field">
-            <label for="s_inform_int">Default Periodic Inform Interval (detik)</label>
+            <label for="s_inform_int">${t('Default Periodic Inform Interval (detik)')}</label>
             <div class="row-wrap">
               <input
                 id="s_inform_int"
@@ -68,7 +69,7 @@ export function renderAutoRefreshSection(settings) {
         </div>
 
         <div class="mb-12">
-          <span class="section-label">Data yang di-refresh otomatis</span>
+          <span class="section-label">${t('Data yang di-refresh otomatis')}</span>
           <div class="check-grid">
             ${REFRESH_MODULES.map(([value, label]) => `
               <label class="check-option">
@@ -81,11 +82,11 @@ export function renderAutoRefreshSection(settings) {
         <div class="check-grid mb-12">
           <label class="check-option">
             <input type="checkbox" id="s_cr_sync" ${settings.auto_cr_sync_enabled !== 'false' ? 'checked' : ''}>
-            <span><strong>Auto-sync ConnectionRequest</strong> (timpa modem ke kredensial di bawah saat Inform)</span>
+            <span>${t('<strong>Auto-sync ConnectionRequest</strong> (timpa modem ke kredensial di bawah saat Inform)')}</span>
           </label>
           <label class="check-option">
             <input type="checkbox" id="s_ntp_enabled" ${settings.auto_ntp_enabled === 'true' ? 'checked' : ''}>
-            <span><strong>Auto-set NTP</strong></span>
+            <span>${t('<strong>Auto-set NTP</strong>')}</span>
             <input
               id="s_ntp_srv"
               class="mono input-inline"
@@ -94,32 +95,32 @@ export function renderAutoRefreshSection(settings) {
         </div>
 
         <div class="subpanel settings-subpanel">
-          <div class="panel-subtitle">Kredensial Connection Request global</div>
+          <div class="panel-subtitle">${t('Kredensial Connection Request global')}</div>
           <div class="form-grid">
             <div class="field">
-              <label for="s_cr_user">Connection Request Username</label>
+              <label for="s_cr_user">${t('Connection Request Username')}</label>
               <input id="s_cr_user" class="mono" placeholder="acs" value="${esc(settings.cr_username || 'acs')}">
             </div>
             <div class="field">
-              <label for="s_cr_pass">Connection Request Password</label>
+              <label for="s_cr_pass">${t('Connection Request Password')}</label>
               <input id="s_cr_pass" class="mono" placeholder="acs123" value="${esc(settings.cr_password || 'acs123')}">
             </div>
           </div>
           <p class="field-hint">
-            Jika modem sudah memiliki kredensial Connection Request sendiri, isi di sini lalu hapus centang auto-sync agar pengaturan modem tidak ditimpa.
+            ${t('Jika modem sudah memiliki kredensial Connection Request sendiri, isi di sini lalu hapus centang auto-sync agar pengaturan modem tidak ditimpa.')}
           </p>
         </div>
 
         <div class="settings-actions">
           <div class="row-wrap">
             <button type="button" class="btn btn-sm" data-action="save-settings">
-              ${icon('save', 'icon-sm')} Simpan pengaturan auto-refresh
+              ${icon('save', 'icon-sm')} ${t('Simpan pengaturan auto-refresh')}
             </button>
             <button type="button" class="btn btn-ghost btn-sm" data-action="apply-inform-interval-all" data-target="online">
-              Terapkan interval ke ONT online
+              ${t('Terapkan interval ke ONT online')}
             </button>
             <button type="button" class="btn btn-ghost btn-sm" data-action="apply-inform-interval-all" data-target="all">
-              Terapkan ke semua ONT
+              ${t('Terapkan ke semua ONT')}
             </button>
           </div>
         </div>

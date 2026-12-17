@@ -2,6 +2,7 @@ import { $, api, toast } from '../core/api.js';
 import { state } from '../core/state.js';
 import { updateAutoPollUi } from '../core/status.js';
 import { refresh } from '../core/actions.js';
+import { t } from '../core/i18n.js';
 
 let searchTimer;
 
@@ -31,27 +32,27 @@ async function saveTag(deviceId, tag) {
 
   if (result.ok) {
     closeTagDialog();
-    toast(`Tag "${tag}" ditambahkan`);
+    toast(t('Tag "{tag}" ditambahkan', { tag }));
     await refresh();
     return true;
   }
 
   const errorEl = $('#tagDialogError');
-  if (errorEl) errorEl.textContent = result.error || 'Gagal menambahkan tag';
+  if (errorEl) errorEl.textContent = result.error || t('Gagal menambahkan tag');
   return false;
 }
 
 function openTagDialog(deviceId, label) {
   const dialog = $('#tagDialog');
   if (!dialog) {
-    const tag = prompt(`Tambah tag untuk ${label || deviceId}:`);
+    const tag = prompt(t('Tambah tag untuk {target}:', { target: label || deviceId }));
     if (tag && tag.trim()) saveTag(deviceId, tag.trim());
     return;
   }
 
   dialog.dataset.deviceId = deviceId;
   const target = $('#tagDialogTarget');
-  if (target) target.textContent = label ? `Perangkat: ${label}` : '';
+  if (target) target.textContent = label ? t('Perangkat: {label}', { label }) : '';
   const input = $('#tagDialogInput');
   if (input) input.value = '';
   const errorEl = $('#tagDialogError');
@@ -146,7 +147,7 @@ export const deviceActions = {
   'bulk-delete-devices': async () => {
     const ids = [...state.selectedDeviceIds];
     if (ids.length === 0) return;
-    if (!confirm(`Yakin hapus ${ids.length} perangkat ONT terpilih?`)) return;
+    if (!confirm(t('Yakin hapus {count} perangkat ONT terpilih?', { count: ids.length }))) return;
 
     const result = await api('/api/devices/bulk-delete', {
       method: 'POST',
@@ -155,33 +156,33 @@ export const deviceActions = {
 
     if (result.ok) {
       state.selectedDeviceIds.clear();
-      toast(`${result.deleted} perangkat ONT dihapus`);
+      toast(t('{count} perangkat ONT dihapus', { count: result.deleted }));
       await refresh();
     } else {
-      toast(result.error || 'Gagal menghapus perangkat', 'error');
+      toast(result.error || t('Gagal menghapus perangkat'), 'error');
     }
   },
 
   'delete-device': async (el) => {
     const id = el.dataset.id;
     const label = el.dataset.label || id;
-    if (!confirm(`Hapus perangkat ONT "${label}" dari database?`)) return;
+    if (!confirm(t('Hapus perangkat ONT "{label}" dari database?', { label }))) return;
 
     const result = await api('/api/devices/' + encodeURIComponent(id), { method: 'DELETE' });
     if (result.ok) {
-      toast('Perangkat ONT dihapus');
+      toast(t('Perangkat ONT dihapus'));
       await refresh();
     } else {
-      toast(result.error || 'Gagal menghapus perangkat', 'error');
+      toast(result.error || t('Gagal menghapus perangkat'), 'error');
     }
   },
 
   'summon-device': async (el) => {
     const id = el.dataset.id;
-    toast('Mengirim Connection Request...');
+    toast(t('Mengirim Connection Request...'));
     const result = await api(`/api/devices/${encodeURIComponent(id)}/summon`, { method: 'POST' });
-    if (result.ok) toast(result.message || 'Summon dikirim');
-    else toast(result.error || 'Summon gagal', 'error');
+    if (result.ok) toast(result.message || t('Summon dikirim'));
+    else toast(result.error || t('Summon gagal'), 'error');
   },
 
   'add-device-tag': (el) => {
@@ -201,7 +202,7 @@ export const deviceActions = {
 
     if (!deviceId) return;
     if (!tag) {
-      if (errorEl) errorEl.textContent = 'Nama tag wajib diisi';
+      if (errorEl) errorEl.textContent = t('Nama tag wajib diisi');
       input?.focus();
       return;
     }

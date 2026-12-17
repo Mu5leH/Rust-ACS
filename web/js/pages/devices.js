@@ -1,14 +1,15 @@
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
+import { t } from '../core/i18n.js';
 import { renderPagination } from '../core/pagination.js';
 import { state } from '../core/state.js';
 import { esc, onlineTag, rxMeter } from '../core/utils.js';
 
 const FILTERS = [
-  ['all', 'Semua'],
-  ['online', 'Online'],
-  ['offline', 'Offline'],
-  ['crit', 'Redaman kritis'],
+  ['all', t('Semua')],
+  ['online', t('Online')],
+  ['offline', t('Offline')],
+  ['crit', t('Redaman kritis')],
   ['zte', 'ZTE'],
   ['ciot', 'CIOT'],
   ['huawei', 'Huawei'],
@@ -18,11 +19,11 @@ const FILTERS = [
 ];
 
 const SORTS = [
-  ['pppoe_asc', 'PPPoE A-Z'],
-  ['serial_asc', 'Serial A-Z'],
-  ['online_first', 'Online dulu'],
-  ['rx_worst', 'Redaman terburuk'],
-  ['inform_desc', 'Inform terbaru'],
+  ['pppoe_asc', t('PPPoE A-Z')],
+  ['serial_asc', t('Serial A-Z')],
+  ['online_first', t('Online dulu')],
+  ['rx_worst', t('Redaman terburuk')],
+  ['inform_desc', t('Inform terbaru')],
 ];
 
 function buildQuery() {
@@ -63,30 +64,30 @@ function renderCards(devices, thresholds) {
               ${rxMeter(device.rx_power, thresholds)}
               <div class="device-card-facts">
                 <span>${icon('therm', 'icon-sm')} ${device.temperature != null ? esc(device.temperature) + '°C' : '-'}</span>
-                <span>${icon('users', 'icon-sm')} ${esc(device.active_devices)} client</span>
+                <span>${icon('users', 'icon-sm')} ${t('{count} client', { count: esc(device.active_devices) })}</span>
               </div>
             </div>
 
             <div class="device-card-details">
               <div class="device-detail-row">
-                <span>PPPoE</span>
+                <span>${t('PPPoE')}</span>
                 <strong>${esc(device.pppoe_username || '-')}</strong>
               </div>
               <div class="device-detail-row">
-                <span>SSID</span>
+                <span>${t('SSID')}</span>
                 <strong>${esc(device.wlan_ssid || '-')}</strong>
               </div>
               <div class="device-detail-row">
-                <span>IP Address</span>
+                <span>${t('IP Address')}</span>
                 <strong class="mono">${esc(device.pppoe_ip || device.ip_address || '-')}</strong>
               </div>
               <div class="device-detail-row">
-                <span>Profil</span>
+                <span>${t('Profil')}</span>
                 <strong class="profile-badge">${esc(device.vendor_profile || '-')}</strong>
               </div>
               ${(device.tags || []).length ? `
                 <div class="device-detail-row">
-                  <span>Tags</span>
+                  <span>${t('Tags')}</span>
                   <strong class="device-card-tags">${(device.tags || []).map((tag) => `<span class="tag tag-info">${esc(tag)}</span>`).join('')}</strong>
                 </div>` : ''}
             </div>
@@ -98,7 +99,7 @@ function renderCards(devices, thresholds) {
               data-action="add-device-tag"
               data-id="${esc(device.id)}"
               data-label="${esc(device.pppoe_username || device.serial_number || device.id)}">
-              ${icon('tag', 'icon-sm')} Tambah tag
+              ${icon('tag', 'icon-sm')} ${t('Tambah tag')}
             </button>
           </div>
         </article>`).join('')}
@@ -117,17 +118,17 @@ function renderTable(devices, thresholds) {
               <input
                 type="checkbox"
                 id="chkAllDev"
-                aria-label="Pilih semua perangkat di halaman ini"
+                aria-label="${t('Pilih semua perangkat di halaman ini')}"
                 data-change="toggle-all-devices"
                 ${allSelected ? 'checked' : ''}>
             </th>
-            <th>Perangkat</th>
-            <th>Status</th>
-            <th>PPPoE</th>
-            <th>Optical RX</th>
-            <th>WiFi</th>
-            <th>Suhu</th>
-            <th>Aksi</th>
+            <th>${t('Perangkat')}</th>
+            <th>${t('Status')}</th>
+            <th>${t('PPPoE')}</th>
+            <th>${t('Optical RX')}</th>
+            <th>${t('WiFi')}</th>
+            <th>${t('Suhu')}</th>
+            <th>${t('Aksi')}</th>
           </tr>
         </thead>
         <tbody>
@@ -138,12 +139,12 @@ function renderTable(devices, thresholds) {
                   type="checkbox"
                   class="chk-dev"
                   value="${esc(device.id)}"
-                  aria-label="Pilih ${esc(device.serial_number)}"
+                  aria-label="${t('Pilih {serial}', { serial: esc(device.serial_number) })}"
                   data-change="toggle-device"
                   data-id="${esc(device.id)}"
                   ${state.selectedDeviceIds.has(device.id) ? 'checked' : ''}>
               </td>
-              <td data-label="Perangkat">
+              <td data-label="${t('Perangkat')}">
                 <div class="device-cell">
                   <strong>${esc(device.model_name || device.product_class || '-')}</strong>
                   <span class="device-cell-sub mono">${esc(device.manufacturer || '-')} · ${esc(device.serial_number || '-')}</span>
@@ -153,33 +154,33 @@ function renderTable(devices, thresholds) {
                   </div>
                 </div>
               </td>
-              <td data-label="Status">${onlineTag(device.last_inform)}</td>
-              <td data-label="PPPoE">
+              <td data-label="${t('Status')}">${onlineTag(device.last_inform)}</td>
+              <td data-label="${t('PPPoE')}">
                 <div class="device-cell">
                   <strong>${esc(device.pppoe_username || '-')}</strong>
-                  <span class="device-cell-sub mono">${esc(device.pppoe_ip || device.ip_address || '-')}${device.vlan_id ? ` · VLAN ${esc(device.vlan_id)}` : ''}</span>
+                  <span class="device-cell-sub mono">${esc(device.pppoe_ip || device.ip_address || '-')}${device.vlan_id ? ` · ${t('VLAN {vlan}', { vlan: esc(device.vlan_id) })}` : ''}</span>
                 </div>
               </td>
-              <td data-label="Optical RX">${rxMeter(device.rx_power, thresholds)}</td>
-              <td data-label="WiFi">
+              <td data-label="${t('Optical RX')}">${rxMeter(device.rx_power, thresholds)}</td>
+              <td data-label="${t('WiFi')}">
                 <div class="device-cell">
                   <strong>${esc(device.wlan_ssid || '-')}</strong>
-                  <span class="device-cell-sub">${esc(device.active_devices)} client</span>
+                  <span class="device-cell-sub">${t('{count} client', { count: esc(device.active_devices) })}</span>
                 </div>
               </td>
-              <td data-label="Suhu" class="mono">${device.temperature != null ? esc(device.temperature) + ' °C' : '-'}</td>
-              <td data-label="Aksi" class="cell-actions">
+              <td data-label="${t('Suhu')}" class="mono">${device.temperature != null ? esc(device.temperature) + ' °C' : '-'}</td>
+              <td data-label="${t('Aksi')}" class="cell-actions">
                 <div class="row row-actions">
-                  <button type="button" class="btn btn-ghost btn-sm" title="Detail" data-action="open-device" data-id="${esc(device.id)}">
+                  <button type="button" class="btn btn-ghost btn-sm" title="${t('Detail')}" data-action="open-device" data-id="${esc(device.id)}">
                     ${icon('eye', 'icon-sm')}
                   </button>
-                  <button type="button" class="btn btn-ghost btn-sm" title="Summon" data-action="summon-device" data-id="${esc(device.id)}">
+                  <button type="button" class="btn btn-ghost btn-sm" title="${t('Summon')}" data-action="summon-device" data-id="${esc(device.id)}">
                     ${icon('zap', 'icon-sm')}
                   </button>
                   <button
                     type="button"
                     class="btn btn-ghost btn-sm"
-                    title="Tambah tag"
+                    title="${t('Tambah tag')}"
                     data-action="add-device-tag"
                     data-id="${esc(device.id)}"
                     data-label="${esc(device.pppoe_username || device.serial_number || device.id)}">
@@ -188,7 +189,7 @@ function renderTable(devices, thresholds) {
                   <button
                     type="button"
                     class="btn btn-ghost btn-sm btn-danger-ghost"
-                    title="Hapus"
+                    title="${t('Hapus')}"
                     data-action="delete-device"
                     data-id="${esc(device.id)}"
                     data-label="${esc(device.pppoe_username || device.serial_number || '')}">
@@ -228,13 +229,13 @@ export async function renderDevices(view) {
     <div class="page devices-page">
       <header class="page-header">
         <div class="page-header-copy">
-          <h1>Perangkat ONT</h1>
-          <p>Kelola perangkat terdaftar, saring berdasarkan status atau vendor, lalu buka detail untuk tindakan lanjutan.</p>
+          <h1>${t('Perangkat ONT')}</h1>
+          <p>${t('Kelola perangkat terdaftar, saring berdasarkan status atau vendor, lalu buka detail untuk tindakan lanjutan.')}</p>
         </div>
         <div class="page-header-actions">
-          <span class="page-count">${total} perangkat</span>
+          <span class="page-count">${t('{count} perangkat', { count: total })}</span>
           <button type="button" class="btn btn-ghost btn-sm" data-action="reload-page">
-            ${icon('refresh', 'icon-sm')} Muat ulang
+            ${icon('refresh', 'icon-sm')} ${t('Muat ulang')}
           </button>
         </div>
       </header>
@@ -245,28 +246,28 @@ export async function renderDevices(view) {
             id="devSearchInput"
             class="input-search"
             type="search"
-            placeholder="Cari SN, model, PPPoE, SSID, IP..."
-            aria-label="Cari perangkat"
+            placeholder="${t('Cari SN, model, PPPoE, SSID, IP...')}"
+            aria-label="${t('Cari perangkat')}"
             value="${esc(state.devSearch)}"
             data-input="search-devices">
 
           <div class="devices-toolbar-actions">
             <label class="sort-control">
-              <span>Urutkan</span>
-              <select class="input-compact" aria-label="Urutkan perangkat" data-change="sort-devices">
+              <span>${t('Urutkan')}</span>
+              <select class="input-compact" aria-label="${t('Urutkan perangkat')}" data-change="sort-devices">
                 ${SORTS.map(([value, label]) => `
                   <option value="${value}" ${state.devSort === value ? 'selected' : ''}>${label}</option>`).join('')}
               </select>
             </label>
 
-            <div class="segmented" role="group" aria-label="Mode tampilan">
+            <div class="segmented" role="group" aria-label="${t('Mode tampilan')}">
               <button
                 type="button"
                 class="segmented-btn ${state.devViewMode === 'matrix' ? 'active' : ''}"
                 data-action="set-device-view"
                 data-mode="matrix"
                 aria-pressed="${state.devViewMode === 'matrix'}">
-                ${icon('list', 'icon-sm')} Tabel
+                ${icon('list', 'icon-sm')} ${t('Tabel')}
               </button>
               <button
                 type="button"
@@ -274,7 +275,7 @@ export async function renderDevices(view) {
                 data-action="set-device-view"
                 data-mode="cards"
                 aria-pressed="${state.devViewMode === 'cards'}">
-                ${icon('grid', 'icon-sm')} Kartu
+                ${icon('grid', 'icon-sm')} ${t('Kartu')}
               </button>
             </div>
 
@@ -285,12 +286,12 @@ export async function renderDevices(view) {
               data-action="bulk-delete-devices"
               ${state.selectedDeviceIds.size > 0 ? '' : 'hidden'}>
               ${icon('trash', 'icon-sm')}
-              Hapus terpilih (<span id="bulkDelDevCnt">${state.selectedDeviceIds.size}</span>)
+              ${t('Hapus terpilih')} (<span id="bulkDelDevCnt">${state.selectedDeviceIds.size}</span>)
             </button>
           </div>
         </div>
 
-        <div class="filter-tabs" aria-label="Filter perangkat">
+        <div class="filter-tabs" aria-label="${t('Filter perangkat')}">
           ${FILTERS.map(([key, label]) => `
             <button
               type="button"
@@ -304,7 +305,7 @@ export async function renderDevices(view) {
       </section>
 
       ${total === 0
-        ? '<section class="panel"><p class="empty-state">Tidak ada perangkat yang cocok dengan filter.</p></section>'
+        ? `<section class="panel"><p class="empty-state">${t('Tidak ada perangkat yang cocok dengan filter.')}</p></section>`
         : `<section class="panel panel-flush">
             ${state.devViewMode === 'cards'
               ? `<div class="panel-body">${renderCards(devices, thresholds)}</div>`

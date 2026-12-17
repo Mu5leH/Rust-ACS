@@ -1,6 +1,7 @@
 import { $, api } from './api.js';
 import { icon } from './icons.js';
 import { esc } from './utils.js';
+import { t } from './i18n.js';
 
 function tokenize(value) {
   return String(value || '')
@@ -33,9 +34,9 @@ export async function syncBranding() {
   const loginSub = $('#loginSub');
 
   if (title) title.textContent = brandName;
-  if (subtitle) subtitle.textContent = brandSubtitle || 'Panel administrasi';
-  if (loginTitle) loginTitle.textContent = `Masuk ${brandName}`;
-  if (loginSub) loginSub.textContent = brandSubtitle || 'Panel administrasi';
+  if (subtitle) subtitle.textContent = brandSubtitle || t('Panel administrasi');
+  if (loginTitle) loginTitle.textContent = t('Masuk {brand}', { brand: brandName });
+  if (loginSub) loginSub.textContent = brandSubtitle || t('Panel administrasi');
 
   document.title = brandName;
 }

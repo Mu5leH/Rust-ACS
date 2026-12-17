@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export function esc(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -18,11 +20,13 @@ export function formatUptime(seconds) {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  return days > 0 ? `${days}h ${hours}j` : `${hours}j ${minutes}m`;
+  return days > 0
+    ? t('{days}h {hours}j', { days, hours })
+    : t('{hours}j {minutes}m', { hours, minutes });
 }
 
 export function rxMeter(rx, thresholds = null) {
-  if (rx == null) return '<span class="tag tag-warn">N/A</span>';
+  if (rx == null) return `<span class="tag tag-warn">${t('N/A')}</span>`;
 
   const alarm = thresholds?.alarm ?? -27;
   const good = thresholds?.good ?? -24;
@@ -40,8 +44,8 @@ export function rxMeter(rx, thresholds = null) {
 
 export function onlineTag(timestamp) {
   return isOnline(timestamp)
-    ? '<span class="tag tag-on">Online</span>'
-    : '<span class="tag tag-off">Offline</span>';
+    ? `<span class="tag tag-on">${t('Online')}</span>`
+    : `<span class="tag tag-off">${t('Offline')}</span>`;
 }
 
 export function debounce(fn, delay = 250) {

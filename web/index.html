@@ -20,28 +20,28 @@
 </head>
 <body class="auth-pending">
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar" aria-label="Navigasi aplikasi">
+    <aside class="sidebar" id="sidebar" aria-label="Navigasi aplikasi" data-i18n-aria-label="Navigasi aplikasi">
       <div class="sidebar-head">
-        <button type="button" class="brand" data-action="go" data-page="dashboard" aria-label="Kembali ke Dashboard">
+        <button type="button" class="brand" data-action="go" data-page="dashboard" aria-label="Kembali ke Dashboard" data-i18n-aria-label="Kembali ke Dashboard">
           <span class="brand-mark" id="brandOrb">
             <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
           </span>
           <span class="brand-text">
             <strong id="brandTitle">Rust-ACS</strong>
-            <small id="brandSubtitle">Panel administrasi</small>
+            <small id="brandSubtitle" data-i18n="Panel administrasi">Panel administrasi</small>
           </span>
         </button>
       </div>
 
-      <div class="sidebar-section-label">Menu</div>
-      <nav class="sidebar-nav" id="nav" aria-label="Navigasi utama">
+      <div class="sidebar-section-label" data-i18n="Menu">Menu</div>
+      <nav class="sidebar-nav" id="nav" aria-label="Navigasi utama" data-i18n-aria-label="Navigasi utama">
         <button type="button" class="nav-item active" data-action="go" data-page="dashboard">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
           <span>Dashboard</span>
         </button>
         <button type="button" class="nav-item" data-action="go" data-page="devices">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 18h.01M10 18h.01M15 10v4M17.84 7.17a4 4 0 0 0-5.66 0M20.66 4.34a8 8 0 0 0-11.31 0"/></svg>
-          <span>Perangkat</span>
+          <span data-i18n="Perangkat">Perangkat</span>
         </button>
         <button type="button" class="nav-item" data-action="go" data-page="faults">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
@@ -53,11 +53,11 @@
         </button>
         <button type="button" class="nav-item" data-action="go" data-page="settings">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-          <span>Pengaturan</span>
+          <span data-i18n="Pengaturan">Pengaturan</span>
         </button>
         <button type="button" class="nav-item" data-action="go" data-page="import">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>Impor</span>
+          <span data-i18n="Impor">Impor</span>
         </button>
       </nav>
 
@@ -87,7 +87,7 @@
             class="icon-button mobile-nav-btn"
             id="sidebarToggle"
             data-action="toggle-sidebar"
-            aria-label="Buka navigasi"
+            aria-label="Buka navigasi" data-i18n-aria-label="Buka navigasi"
             aria-controls="sidebar"
             aria-expanded="false">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
@@ -96,14 +96,18 @@
         </div>
 
         <div class="topbar-actions">
-          <button type="button" class="status-pill" id="autoPollBtn" data-action="toggle-auto-poll" title="Jeda/aktifkan muat ulang otomatis">
+          <button type="button" class="status-pill lang-pill" id="langToggle" data-action="toggle-language" title="Ganti bahasa / Change language" aria-label="Ganti bahasa / Change language">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></svg>
+            <span data-lang-label>ID</span>
+          </button>
+          <button type="button" class="status-pill" id="autoPollBtn" data-action="toggle-auto-poll" title="Jeda/aktifkan muat ulang otomatis" data-i18n-title="Jeda/aktifkan muat ulang otomatis">
             <span class="status-dot" aria-hidden="true"></span>
             <span id="autoPollLabel">Auto 15 dtk</span>
           </button>
-          <button type="button" class="icon-button" data-action="toggle-theme" title="Ganti tema" aria-label="Ganti tema">
+          <button type="button" class="icon-button" data-action="toggle-theme" title="Ganti tema" aria-label="Ganti tema" data-i18n-title="Ganti tema" data-i18n-aria-label="Ganti tema">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
-          <button type="button" class="icon-button" id="logoutBtn" data-action="logout" title="Keluar" aria-label="Keluar" hidden>
+          <button type="button" class="icon-button" id="logoutBtn" data-action="logout" title="Keluar" aria-label="Keluar" data-i18n-title="Keluar" data-i18n-aria-label="Keluar" hidden>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
           </button>
         </div>
@@ -114,7 +118,7 @@
       <footer class="footer">
         <span>
           Rust-ACS · SQLite WAL ·
-          <a class="footer-credit" href="https://git.alijaya.com/alijayanet/TR069-RUST" target="_blank" rel="noopener noreferrer">Fork &amp; edit dari Alijaya</a>
+          <a class="footer-credit" href="https://git.alijaya.com/alijayanet/TR069-RUST" target="_blank" rel="noopener noreferrer"><span data-i18n="Fork &amp; edit dari Alijaya">Fork &amp; edit dari Alijaya</span></a>
         </span>
         <span id="clock"></span>
       </footer>
@@ -123,11 +127,15 @@
 
   <div class="login-overlay" id="loginOverlay" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
     <form class="login-card" id="loginForm">
+      <button type="button" class="login-lang-btn" data-action="toggle-language" title="Ganti bahasa / Change language" aria-label="Ganti bahasa / Change language">
+        <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></svg>
+        <span data-lang-label>ID</span>
+      </button>
       <div class="brand-mark login-mark" id="loginOrb">
         <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
-      <h2 id="loginTitle">Masuk Rust-ACS</h2>
-      <p class="muted" id="loginSub">Panel administrasi</p>
+      <h2 id="loginTitle" data-i18n="Masuk Rust-ACS">Masuk Rust-ACS</h2>
+      <p class="muted" id="loginSub" data-i18n="Panel administrasi">Panel administrasi</p>
       <div class="field">
         <label for="lg_user">Username</label>
         <input id="lg_user" name="username" autocomplete="username" value="admin" required>
@@ -136,10 +144,11 @@
         <label for="lg_pass">Password</label>
         <input id="lg_pass" name="password" type="password" autocomplete="current-password" required>
       </div>
-      <button type="submit" class="btn btn-block">Masuk</button>
+      <button type="submit" class="btn btn-block" data-i18n="Masuk">Masuk</button>
       <div class="form-error" id="lg_err" role="alert"></div>
       <p class="login-credit">
-        Fork &amp; edit dari <a href="https://git.alijaya.com/alijayanet/TR069-RUST" target="_blank" rel="noopener noreferrer">TR069-RUST oleh Alijaya</a>
+        <span data-i18n="Fork &amp; edit dari">Fork &amp; edit dari</span>
+        <a href="https://git.alijaya.com/alijayanet/TR069-RUST" target="_blank" rel="noopener noreferrer" data-i18n="TR069-RUST oleh Alijaya">TR069-RUST oleh Alijaya</a>
       </p>
     </form>
   </div>
@@ -147,21 +156,21 @@
   <dialog class="tag-dialog" id="tagDialog" aria-labelledby="tagDialogTitle">
     <div class="tag-dialog-card">
       <div class="tag-dialog-head">
-        <h3 id="tagDialogTitle">Tambah tag</h3>
-        <button type="button" class="tag-dialog-close" data-action="close-tag-dialog" aria-label="Tutup dialog">
+        <h3 id="tagDialogTitle" data-i18n="Tambah tag">Tambah tag</h3>
+        <button type="button" class="tag-dialog-close" data-action="close-tag-dialog" aria-label="Tutup dialog" data-i18n-aria-label="Tutup dialog">
           <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
         </button>
       </div>
       <p class="tag-dialog-target" id="tagDialogTarget"></p>
       <div class="field">
-        <label for="tagDialogInput">Nama tag</label>
-        <input id="tagDialogInput" placeholder="contoh: pelanggan-vip" autocomplete="off" data-keydown="save-device-tag">
-        <p class="field-hint">Tag tersimpan di data perangkat, bisa dilihat dan dihapus dari halaman detail.</p>
+        <label for="tagDialogInput" data-i18n="Nama tag">Nama tag</label>
+        <input id="tagDialogInput" placeholder="contoh: pelanggan-vip" data-i18n-placeholder="contoh: pelanggan-vip" autocomplete="off" data-keydown="save-device-tag">
+        <p class="field-hint" data-i18n="Tag tersimpan di data perangkat, bisa dilihat dan dihapus dari halaman detail.">Tag tersimpan di data perangkat, bisa dilihat dan dihapus dari halaman detail.</p>
       </div>
       <div class="form-error" id="tagDialogError" role="alert"></div>
       <div class="tag-dialog-actions">
-        <button type="button" class="btn btn-ghost btn-sm" data-action="close-tag-dialog">Batal</button>
-        <button type="button" class="btn btn-sm" id="tagDialogSave" data-action="save-device-tag">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="close-tag-dialog" data-i18n="Batal">Batal</button>
+        <button type="button" class="btn btn-sm" id="tagDialogSave" data-action="save-device-tag" data-i18n="Simpan tag">
           Simpan tag
         </button>
       </div>

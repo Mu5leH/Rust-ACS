@@ -1,18 +1,19 @@
 import { $, api, toast } from '../core/api.js';
 import { state } from '../core/state.js';
 import { refresh } from '../core/actions.js';
+import { t } from '../core/i18n.js';
 
 export const faultsActions = {
   'clear-faults': async () => {
-    if (!confirm('Hapus semua riwayat fault?')) return;
+    if (!confirm(t('Hapus semua riwayat fault?'))) return;
 
     const result = await api('/api/faults', { method: 'DELETE' });
     if (result.ok) {
       state.faultPage = 1;
-      toast(`${result.deleted} fault dibersihkan`);
+      toast(t('{count} fault dibersihkan', { count: result.deleted }));
       await refresh();
     } else {
-      toast(result.error || 'Gagal membersihkan fault', 'error');
+      toast(result.error || t('Gagal membersihkan fault'), 'error');
     }
   },
 
@@ -35,7 +36,7 @@ export const faultsActions = {
 export const importActions = {
   'do-import': async () => {
     const url = $('#imp_url')?.value || '';
-    toast('Mengimpor perangkat ONT, preset, provision, dan virtual parameter...');
+    toast(t('Mengimpor perangkat ONT, preset, provision, dan virtual parameter...'));
 
     const result = await api('/api/import/genieacs', {
       method: 'POST',
@@ -43,12 +44,12 @@ export const importActions = {
     });
 
     if (result.ok) {
-      toast(`Berhasil impor ${result.imported} ONT beserta preset/provision/vparam`);
+      toast(t('Berhasil impor {count} ONT beserta preset/provision/vparam', { count: result.imported }));
       state.page = 'dashboard';
       state.deviceId = null;
       await refresh();
     } else {
-      toast(result.error || 'Impor gagal', 'error');
+      toast(result.error || t('Impor gagal'), 'error');
     }
   },
 };

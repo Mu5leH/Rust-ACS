@@ -2,6 +2,7 @@ import { $, api, toast } from '../core/api.js';
 import { checkAuth } from '../core/auth.js';
 import { applyLogo, resetLogoVisual, syncBranding } from '../core/branding.js';
 import { refresh } from '../core/actions.js';
+import { t } from '../core/i18n.js';
 import {
   findVendorProfile,
   populateVendorDialog,
@@ -35,13 +36,13 @@ async function optimizeLogoFile(file) {
     const image = await new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('Gagal membaca gambar logo'));
+      img.onerror = () => reject(new Error(t('Gagal membaca gambar logo')));
       img.src = objectUrl;
     });
 
     const width = image.naturalWidth || image.width;
     const height = image.naturalHeight || image.height;
-    if (!width || !height) throw new Error('Dimensi logo tidak valid');
+    if (!width || !height) throw new Error(t('Dimensi logo tidak valid'));
 
     const scale = Math.min(1, LOGO_MAX_DIMENSION / Math.max(width, height));
     const targetWidth = Math.max(1, Math.round(width * scale));
@@ -51,7 +52,7 @@ async function optimizeLogoFile(file) {
     canvas.width = targetWidth;
     canvas.height = targetHeight;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Browser tidak mendukung pemrosesan logo');
+    if (!ctx) throw new Error(t('Browser tidak mendukung pemrosesan logo'));
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     if (file.type === 'image/jpeg') {
@@ -64,7 +65,7 @@ async function optimizeLogoFile(file) {
     if (!blob || blob.type !== 'image/webp') {
       blob = await canvasToBlob(canvas, 'image/png');
     }
-    if (!blob) throw new Error('Gagal mengompres logo');
+    if (!blob) throw new Error(t('Gagal mengompres logo'));
     return blob;
   } finally {
     URL.revokeObjectURL(objectUrl);
@@ -79,8 +80,8 @@ export async function saveSettings() {
 
   if (![rxOptimal, rxGood, rxAlarm].every(Number.isFinite)
     || !(rxOptimal > rxGood && rxGood > rxAlarm)) {
-    toast('Ambang redaman harus berurutan: Optimal > Baik > Kritis (contoh -20 > -24 > -27)', 'error');
-    return { ok: false, error: 'Ambang redaman tidak valid' };
+    toast(t('Ambang redaman harus berurutan: Optimal > Baik > Kritis (contoh -20 > -24 > -27)'), 'error');
+    return { ok: false, error: t('Ambang redaman tidak valid') };
   }
 
   const nbiAuthEnabled = fieldValue('#s_nbi_auth_enabled', 'false');
@@ -90,12 +91,12 @@ export async function saveSettings() {
   const cwmpAuthUser = fieldValue('#s_cwmp_auth_user', 'acs').trim();
   const cwmpAuthPass = fieldValue('#s_cwmp_auth_pass', 'acs123').trim();
   if (nbiAuthEnabled === 'true' && (!nbiAuthUser || !nbiAuthPass)) {
-    toast('Autentikasi NBI aktif: username dan password wajib diisi', 'error');
-    return { ok: false, error: 'Kredensial NBI wajib diisi' };
+    toast(t('Autentikasi NBI aktif: username dan password wajib diisi'), 'error');
+    return { ok: false, error: t('Kredensial NBI wajib diisi') };
   }
   if (cwmpAuthEnabled === 'true' && (!cwmpAuthUser || !cwmpAuthPass)) {
-    toast('Autentikasi CWMP aktif: username dan password wajib diisi', 'error');
-    return { ok: false, error: 'Kredensial CWMP wajib diisi' };
+    toast(t('Autentikasi CWMP aktif: username dan password wajib diisi'), 'error');
+    return { ok: false, error: t('Kredensial CWMP wajib diisi') };
   }
 
   const body = {
@@ -146,8 +147,8 @@ export async function saveSettings() {
     body: JSON.stringify(body),
   });
 
-  if (result.ok) toast('Semua konfigurasi tersimpan');
-  else toast(result.error || 'Gagal menyimpan pengaturan', 'error');
+  if (result.ok) toast(t('Semua konfigurasi tersimpan'));
+  else toast(result.error || t('Gagal menyimpan pengaturan'), 'error');
 
   await syncBranding();
   await checkAuth();
@@ -161,7 +162,7 @@ function setBulkButtonState({ enabled, buttonSelector, tagSelector }) {
   if (button) button.disabled = !enabled;
   if (tag) {
     tag.className = 'tag ' + (enabled ? 'tag-on' : 'tag-warn');
-    tag.textContent = enabled ? 'Aktif' : 'Nonaktif';
+    tag.textContent = enabled ? t('Aktif') : t('Nonaktif');
   }
 }
 
@@ -185,7 +186,7 @@ function openVendorDialog(profileId = '') {
 
   const profile = profileId ? findVendorProfile(profileId) : null;
   if (profileId && !profile) {
-    toast('Profil vendor tidak ditemukan', 'error');
+    toast(t('Profil vendor tidak ditemukan'), 'error');
     return;
   }
 
@@ -275,12 +276,12 @@ export const settingsActions = {
     const payload = readVendorDialog();
 
     if (!editingId && !payload.id) {
-      setVendorDialogError('ID profil vendor wajib diisi');
+      setVendorDialogError(t('ID profil vendor wajib diisi'));
       $('#vf_id')?.focus();
       return;
     }
     if (!payload.name) {
-      setVendorDialogError('Nama profil vendor wajib diisi');
+      setVendorDialogError(t('Nama profil vendor wajib diisi'));
       $('#vf_name')?.focus();
       return;
     }
@@ -297,12 +298,13 @@ export const settingsActions = {
 
     if (result.ok) {
       closeVendorDialog();
+      const profileName = result.profile?.name || payload.name;
       toast(editingId
-        ? `Profil vendor "${result.profile?.name || payload.name}" diperbarui`
-        : `Profil vendor "${result.profile?.name || payload.name}" ditambahkan`);
+        ? t('Profil vendor "{name}" diperbarui', { name: profileName })
+        : t('Profil vendor "{name}" ditambahkan', { name: profileName }));
       await refresh();
     } else {
-      setVendorDialogError(result.error || 'Gagal menyimpan profil vendor');
+      setVendorDialogError(result.error || t('Gagal menyimpan profil vendor'));
     }
   },
 
@@ -310,7 +312,7 @@ export const settingsActions = {
     const id = el.dataset.id || '';
     const name = el.dataset.name || id;
     if (!id) return;
-    if (!confirm(`Hapus profil vendor "${name}" (${id})?\n\nPerangkat yang memakai profil ini akan kembali memakai pencocokan otomatis / profil generic.`)) {
+    if (!confirm(t('Hapus profil vendor "{name}" ({id})?\n\nPerangkat yang memakai profil ini akan kembali memakai pencocokan otomatis / profil generic.', { name, id }))) {
       return;
     }
 
@@ -318,21 +320,21 @@ export const settingsActions = {
       method: 'DELETE',
     });
     if (result.ok) {
-      toast(`Profil vendor "${name}" dihapus`);
+      toast(t('Profil vendor "{name}" dihapus', { name }));
       await refresh();
     } else {
-      toast(result.error || 'Gagal menghapus profil vendor', 'error');
+      toast(result.error || t('Gagal menghapus profil vendor'), 'error');
     }
   },
 
   'upload-logo': async () => {
     const file = $('#logoFile')?.files?.[0];
     if (!file) {
-      toast('Pilih file gambar logo terlebih dahulu');
+      toast(t('Pilih file gambar logo terlebih dahulu'));
       return;
     }
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      toast('Format logo harus PNG, JPG, atau WebP (SVG tidak diizinkan)', 'error');
+      toast(t('Format logo harus PNG, JPG, atau WebP (SVG tidak diizinkan)'), 'error');
       return;
     }
 
@@ -340,7 +342,7 @@ export const settingsActions = {
     try {
       optimized = await optimizeLogoFile(file);
     } catch (error) {
-      toast(error.message || 'Gagal memproses gambar logo', 'error');
+      toast(error.message || t('Gagal memproses gambar logo'), 'error');
       return;
     }
 
@@ -352,17 +354,17 @@ export const settingsActions = {
 
     if (result.ok) {
       const sizeKb = Math.max(1, Math.round((optimized.size || result.size || 0) / 1024));
-      toast(`Logo diperbarui (${sizeKb} KB)`);
+      toast(t('Logo diperbarui ({size} KB)', { size: sizeKb }));
       applyLogo(true);
     } else {
-      toast(result.error || 'Gagal mengunggah logo', 'error');
+      toast(result.error || t('Gagal mengunggah logo'), 'error');
     }
   },
 
   'reset-logo': async () => {
     await fetch('/api/logo', { method: 'DELETE' });
     resetLogoVisual();
-    toast('Logo direset ke default');
+    toast(t('Logo direset ke default'));
   },
 
   'toggle-bulk-acs-state': (el) => {
@@ -376,7 +378,7 @@ export const settingsActions = {
 
   'run-bulk-acs': async () => {
     if ($('#s_acs_enabled')?.value !== 'true') {
-      toast('Aktifkan status fitur ubah URL TR-069 terlebih dahulu');
+      toast(t('Aktifkan status fitur ubah URL TR-069 terlebih dahulu'));
       return;
     }
 
@@ -387,18 +389,16 @@ export const settingsActions = {
     const summon = Boolean($('#s_acs_summon')?.checked);
 
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      toast('URL TR-069 harus diawali http:// atau https://', 'error');
+      toast(t('URL TR-069 harus diawali http:// atau https://'), 'error');
       return;
     }
 
     const targetLabel = $('#s_acs_target')?.selectedOptions?.[0]?.textContent || target;
-    const confirmed = confirm(
-      `PERHATIAN: ubah URL TR-069 / ACS massal.\n\nURL baru: ${url}\nTarget: ${targetLabel}\n\nPastikan URL baru dapat diakses semua ONT target agar perangkat tidak terputus dari ACS.\nLanjutkan?`
-    );
+    const confirmed = confirm(t('PERHATIAN: ubah URL TR-069 / ACS massal.\n\nURL baru: {url}\nTarget: {target}\n\nPastikan URL baru dapat diakses semua ONT target agar perangkat tidak terputus dari ACS.\nLanjutkan?', { url, target: targetLabel }));
     if (!confirmed) return;
 
     await saveSettings();
-    setBulkResult('#bulkAcsResult', 'Mengantrekan perubahan URL TR-069 ke ONT target...');
+    setBulkResult('#bulkAcsResult', t('Mengantrekan perubahan URL TR-069 ke ONT target...'));
 
     const result = await api('/api/devices/bulk-acs-url', {
       method: 'POST',
@@ -406,10 +406,10 @@ export const settingsActions = {
     });
 
     if (result.ok) {
-      toast(result.message || 'Perubahan URL TR-069 diantrekan');
-      setBulkResult('#bulkAcsResult', result.message || 'Perubahan URL TR-069 diantrekan');
+      toast(result.message || t('Perubahan URL TR-069 diantrekan'));
+      setBulkResult('#bulkAcsResult', result.message || t('Perubahan URL TR-069 diantrekan'));
     } else {
-      const message = result.error || 'Gagal menjalankan perubahan URL massal';
+      const message = result.error || t('Gagal menjalankan perubahan URL massal');
       toast(message, 'error');
       setBulkResult('#bulkAcsResult', message, 'error');
     }
@@ -418,11 +418,11 @@ export const settingsActions = {
   'apply-inform-interval-all': async (el) => {
     const target = el.dataset.target || 'online';
     const seconds = normalizeInterval($('#s_inform_int')?.value);
-    const targetLabel = target === 'online' ? 'semua ONT online' : 'semua ONT terdaftar';
-    if (!confirm(`Terapkan PeriodicInformInterval = ${seconds} detik ke ${targetLabel} sekarang?`)) return;
+    const targetLabel = target === 'online' ? t('semua ONT online') : t('semua ONT terdaftar');
+    if (!confirm(t('Terapkan PeriodicInformInterval = {seconds} detik ke {target} sekarang?', { seconds, target: targetLabel }))) return;
 
     await saveSettings();
-    setBulkResult('#informBulkRes', 'Mengirim pengaturan interval ke ONT...');
+    setBulkResult('#informBulkRes', t('Mengirim pengaturan interval ke ONT...'));
 
     const result = await api('/api/devices/bulk-inform-interval', {
       method: 'POST',
@@ -430,10 +430,10 @@ export const settingsActions = {
     });
 
     if (result.ok) {
-      toast(result.message || 'Interval Inform diantrekan');
-      setBulkResult('#informBulkRes', result.message || 'Interval Inform diantrekan');
+      toast(result.message || t('Interval Inform diantrekan'));
+      setBulkResult('#informBulkRes', result.message || t('Interval Inform diantrekan'));
     } else {
-      const message = result.error || 'Gagal mengirim interval';
+      const message = result.error || t('Gagal mengirim interval');
       toast(message, 'error');
       setBulkResult('#informBulkRes', message, 'error');
     }
@@ -450,7 +450,7 @@ export const settingsActions = {
 
   'run-bulk-su': async () => {
     if ($('#s_su_enabled')?.value !== 'true') {
-      toast('Aktifkan status fitur massal terlebih dahulu');
+      toast(t('Aktifkan status fitur massal terlebih dahulu'));
       return;
     }
 
@@ -460,18 +460,22 @@ export const settingsActions = {
     const summon = Boolean($('#s_su_summon')?.checked);
 
     if (!username && !password) {
-      toast('Isi minimal username atau password SuperAdmin baru');
+      toast(t('Isi minimal username atau password SuperAdmin baru'));
       return;
     }
 
     const targetLabel = $('#s_su_target')?.selectedOptions?.[0]?.textContent || target;
-    const confirmed = confirm(
-      `Yakin jalankan ganti SuperUser login ONU secara massal?\n\nTarget: ${targetLabel}\nUsername baru: ${username || '(tidak diubah)'}\nPassword baru: ${password ? '••••••••' : '(tidak diubah)'}\nAuto summon: ${summon ? 'Ya' : 'Tidak'}`
-    );
+    const unchanged = t('(tidak diubah)');
+    const confirmed = confirm(t('Yakin jalankan ganti SuperUser login ONU secara massal?\n\nTarget: {target}\nUsername baru: {username}\nPassword baru: {password}\nAuto summon: {summon}', {
+      target: targetLabel,
+      username: username || unchanged,
+      password: password ? '••••••••' : unchanged,
+      summon: summon ? t('Ya') : t('Tidak'),
+    }));
     if (!confirmed) return;
 
     await saveSettings();
-    setBulkResult('#bulkSuResult', 'Mengantrekan task SuperUser ke ONT target...');
+    setBulkResult('#bulkSuResult', t('Mengantrekan task SuperUser ke ONT target...'));
 
     const result = await api('/api/devices/bulk-superuser', {
       method: 'POST',
@@ -479,13 +483,16 @@ export const settingsActions = {
     });
 
     if (result.ok) {
-      toast(result.message || 'Task SuperUser diantrekan');
+      toast(result.message || t('Task SuperUser diantrekan'));
       setBulkResult(
         '#bulkSuResult',
-        `${result.message || 'Task SuperUser diantrekan'} (total perangkat di DB: ${result.total_devices ?? '-'})`
+        t('{message} (total perangkat di DB: {total})', {
+          message: result.message || t('Task SuperUser diantrekan'),
+          total: result.total_devices ?? '-',
+        })
       );
     } else {
-      const message = result.error || 'Gagal menjalankan ganti SuperUser massal';
+      const message = result.error || t('Gagal menjalankan ganti SuperUser massal');
       toast(message, 'error');
       setBulkResult('#bulkSuResult', message, 'error');
     }
@@ -502,7 +509,7 @@ export const settingsActions = {
 
   'run-bulk-ru': async () => {
     if ($('#s_ru_enabled')?.value !== 'true') {
-      toast('Aktifkan status fitur massal terlebih dahulu');
+      toast(t('Aktifkan status fitur massal terlebih dahulu'));
       return;
     }
 
@@ -512,18 +519,22 @@ export const settingsActions = {
     const summon = Boolean($('#s_ru_summon')?.checked);
 
     if (!username && !password) {
-      toast('Isi minimal username atau password User Biasa baru');
+      toast(t('Isi minimal username atau password User Biasa baru'));
       return;
     }
 
     const targetLabel = $('#s_ru_target')?.selectedOptions?.[0]?.textContent || target;
-    const confirmed = confirm(
-      `Yakin jalankan ganti User Biasa login ONU secara massal?\n\nTarget: ${targetLabel}\nUsername baru: ${username || '(tidak diubah)'}\nPassword baru: ${password ? '••••••••' : '(tidak diubah)'}\nAuto summon: ${summon ? 'Ya' : 'Tidak'}`
-    );
+    const unchanged = t('(tidak diubah)');
+    const confirmed = confirm(t('Yakin jalankan ganti User Biasa login ONU secara massal?\n\nTarget: {target}\nUsername baru: {username}\nPassword baru: {password}\nAuto summon: {summon}', {
+      target: targetLabel,
+      username: username || unchanged,
+      password: password ? '••••••••' : unchanged,
+      summon: summon ? t('Ya') : t('Tidak'),
+    }));
     if (!confirmed) return;
 
     await saveSettings();
-    setBulkResult('#bulkRuResult', 'Mengantrekan task User Biasa ke ONT target...');
+    setBulkResult('#bulkRuResult', t('Mengantrekan task User Biasa ke ONT target...'));
 
     const result = await api('/api/devices/bulk-user', {
       method: 'POST',
@@ -531,13 +542,16 @@ export const settingsActions = {
     });
 
     if (result.ok) {
-      toast(result.message || 'Task User Biasa diantrekan');
+      toast(result.message || t('Task User Biasa diantrekan'));
       setBulkResult(
         '#bulkRuResult',
-        `${result.message || 'Task User Biasa diantrekan'} (total perangkat di DB: ${result.total_devices ?? '-'})`
+        t('{message} (total perangkat di DB: {total})', {
+          message: result.message || t('Task User Biasa diantrekan'),
+          total: result.total_devices ?? '-',
+        })
       );
     } else {
-      const message = result.error || 'Gagal menjalankan ganti User Biasa massal';
+      const message = result.error || t('Gagal menjalankan ganti User Biasa massal');
       toast(message, 'error');
       setBulkResult('#bulkRuResult', message, 'error');
     }

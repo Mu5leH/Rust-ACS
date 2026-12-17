@@ -1,11 +1,14 @@
 import { $ } from './api.js';
 import { refresh } from './actions.js';
 import { AUTO_POLL_OPTIONS, state } from './state.js';
+import { t } from './i18n.js';
 
 let autoPollTimer = null;
 
 export function formatPollInterval(ms) {
-  return ms >= 60000 ? `${Math.round(ms / 60000)} mnt` : `${Math.round(ms / 1000)} dtk`;
+  return ms >= 60000
+    ? t('{n} mnt', { n: Math.round(ms / 60000) })
+    : t('{n} dtk', { n: Math.round(ms / 1000) });
 }
 
 function persistAutoPoll() {
@@ -23,8 +26,8 @@ export function updateAutoPollUi() {
 
   if (button) {
     button.title = state.autoPollOn
-      ? `Jeda muat ulang otomatis (${intervalLabel})`
-      : `Aktifkan muat ulang otomatis (${intervalLabel})`;
+      ? t('Jeda muat ulang otomatis ({interval})', { interval: intervalLabel })
+      : t('Aktifkan muat ulang otomatis ({interval})', { interval: intervalLabel });
   }
 
   if (select) {
@@ -40,11 +43,11 @@ export function updateAutoPollUi() {
   button.classList.toggle('paused', paused);
 
   if (!state.autoPollOn) {
-    label.textContent = 'Manual';
+    label.textContent = t('Manual');
   } else if (heldBySelection) {
-    label.textContent = `Dijeda (${selectedCount} dipilih)`;
+    label.textContent = t('Dijeda ({count} dipilih)', { count: selectedCount });
   } else {
-    label.textContent = `Auto ${intervalLabel}`;
+    label.textContent = t('Auto {interval}', { interval: intervalLabel });
   }
 }
 
