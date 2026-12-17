@@ -410,6 +410,9 @@ export function getWifiSummary(params) {
         'X_ZTE-COM_DeviceName',
         'X_ZTE-COM_ClientName',
         'X_ZTE-COM_Name',
+        'X_HW_AssociatedDevicedescriptions',
+        'X_HW_AssociatedDeviceDescriptions',
+        'X_HW_DeviceName',
         'AssociatedDeviceName',
       ]) || hostName || '';
       const rssi = pickLeaf([
@@ -419,6 +422,9 @@ export function getWifiSummary(params) {
         'AssociatedDeviceRssi',
         'X_ZTE-COM_WLAN_ClientSignalStrength',
         'X_ZTE-COM_SignalStrength',
+        'X_HW_AssociatedDeviceRssi',
+        'X_HW_RSSI',
+        'X_HW_WLAN_RSSI',
         'X_CMCC_RSSI',
         'X_CT_COM_RSSI',
         'RSSI',
@@ -431,6 +437,7 @@ export function getWifiSummary(params) {
       let snr = pickLeaf([
         'X_ZTE-COM_WLAN_SNR',
         'X_ZTE-COM_SNR',
+        'X_HW_AssociatedDeviceSNR',
         'AssociatedDeviceSNR',
         'SNR',
       ]);
@@ -468,6 +475,9 @@ export function getWifiSummary(params) {
         'X_ZTE-COM_Standard',
         'X_ZTE-COM_WIFI_Standard',
         'X_ZTE-COM_WirelessStandard',
+        'X_HW_AssociatedDeviceMode',
+        'X_HW_AssociatedDeviceStandard',
+        'X_HW_WLAN_ClientMode',
         'AssociatedDeviceMode',
         'AssociatedDeviceStandard',
         'OperatingStandard',
@@ -490,6 +500,9 @@ export function getWifiSummary(params) {
         rate: pickLeaf([
           'X_ZTE-COM_WLAN_ClientDataRate',
           'X_ZTE-COM_ClientDataRate',
+          'X_HW_AssociatedDeviceRate',
+          'X_HW_AssociatedDeviceDataRate',
+          'X_HW_WLAN_ClientDataRate',
           'AssociatedDeviceRate',
           'LastDataTransmitRate',
           'X_ZTE-COM_WLAN_ClientTxRate',
