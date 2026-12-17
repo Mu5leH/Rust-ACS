@@ -26,6 +26,99 @@ export function renderLanTab({ params, pmap, editCell }) {
   const ethernetPorts = Object.values(ethMap).sort((a, b) => a.idx - b.idx);
   const hosts = Object.values(hostMap);
 
+  const hasValue = (value) => value !== undefined && value !== null && String(value).trim() !== '';
+  const lanKeys = Object.keys(pmap)
+    .filter((key) => !key.includes('.Stats.') && !/IPv6|DHCPv6/i.test(key))
+    .filter((key) => !/(?:Camera|Phone|STB|Computer)-/i.test(key))
+    .sort();
+
+  const resolveLanParam = (exactPaths, patterns) => {
+    for (const path of exactPaths) {
+      if (hasValue(pmap[path])) return { path, value: pmap[path] };
+    }
+    for (const pattern of patterns) {
+      for (const path of lanKeys) {
+        if (pattern.test(path) && hasValue(pmap[path])) return { path, value: pmap[path] };
+      }
+    }
+    for (const path of exactPaths) {
+      if (pmap[path] !== undefined) return { path, value: pmap[path] };
+    }
+    for (const pattern of patterns) {
+      for (const path of lanKeys) {
+        if (pattern.test(path)) return { path, value: pmap[path] };
+      }
+    }
+    return { path: exactPaths[0] || '', value: '' };
+  };
+
+  // TR-098 standar memakai IPInterface.1.* / MinAddress / MaxAddress, tetapi
+  // beberapa firmware Huawei/ZTE memakai subtree atau prefix vendor berbeda.
+  const lanIp = resolveLanParam(
+    [
+      lhBase + '.IPInterface.1.IPInterfaceIPAddress',
+      lhBase + '.IPRouters',
+    ],
+    [
+      /\.IPInterface\.\d+\.IPInterfaceIPAddress$/i,
+      /LANHostConfigManagement\..*(?:IPInterfaceIPAddress|IPAddress)$/i,
+    ],
+  );
+  const lanSubnet = resolveLanParam(
+    [
+      lhBase + '.IPInterface.1.IPInterfaceSubnetMask',
+      lhBase + '.SubnetMask',
+    ],
+    [
+      /\.IPInterface\.\d+\.(?:IPInterfaceSubnetMask|SubnetMask)$/i,
+      /LANHostConfigManagement\..*(?:IPInterfaceSubnetMask|SubnetMask)$/i,
+    ],
+  );
+  const dhcpEnable = resolveLanParam(
+    [
+      lhBase + '.DHCPServerEnable',
+      lhBase + '.DHCPEnabled',
+      lhBase + '.DHCPEnable',
+    ],
+    [
+      /LANHostConfigManagement\..*(?:DHCPServerEnable|DHCPEnabled|DHCPEnable)$/i,
+      /LANHostConfigManagement\..*DHCPServer\.\d+\.Enable$/i,
+      /\.DHCPv4\.Server\.Pool\.\d+\.Enable$/i,
+    ],
+  );
+  const dnsServers = resolveLanParam(
+    [
+      lhBase + '.DNSServers',
+      lhBase + '.DHCPServer.1.DNSServers',
+    ],
+    [
+      /LANHostConfigManagement\..*DNSServers$/i,
+      /LANHostConfigManagement\..*DHCPServer\.\d+\.DNSServers$/i,
+      /LANHostConfigManagement\..*(?:DNSAddress|DNSAddresses)$/i,
+      /\.DHCPv4\.Server\.Pool\.\d+\.DNSServers$/i,
+    ],
+  );
+  const dhcpStart = resolveLanParam(
+    [
+      lhBase + '.MinAddress',
+      lhBase + '.DHCPServer.1.MinAddress',
+    ],
+    [
+      /LANHostConfigManagement\..*(?:MinAddress|DHCPMinAddress|StartAddress|StartIP)$/i,
+      /\.DHCPv4\.Server\.Pool\.\d+\.MinAddress$/i,
+    ],
+  );
+  const dhcpEnd = resolveLanParam(
+    [
+      lhBase + '.MaxAddress',
+      lhBase + '.DHCPServer.1.MaxAddress',
+    ],
+    [
+      /LANHostConfigManagement\..*(?:MaxAddress|DHCPMaxAddress|EndAddress|EndIP)$/i,
+      /\.DHCPv4\.Server\.Pool\.\d+\.MaxAddress$/i,
+    ],
+  );
+
   const ethRows = ethernetPorts.map((port) => `
     <tr>
       <td><strong>LAN ${port.idx}</strong></td>
@@ -61,21 +154,21 @@ export function renderLanTab({ params, pmap, editCell }) {
         <tbody>
           <tr>
             <th class="w-210">${t('IP Modem (LAN)')}</th>
-            <td>${editCell(lhBase + '.IPInterface.1.IPInterfaceIPAddress', pmap[lhBase + '.IPInterface.1.IPInterfaceIPAddress'])}</td>
+            <td>${editCell(lanIp.path, lanIp.value)}</td>
             <th class="w-210">${t('Subnet Mask')}</th>
-            <td>${editCell(lhBase + '.IPInterface.1.IPInterfaceSubnetMask', pmap[lhBase + '.IPInterface.1.IPInterfaceSubnetMask'])}</td>
+            <td>${editCell(lanSubnet.path, lanSubnet.value)}</td>
           </tr>
           <tr>
             <th>${t('DHCP Server Enable')}</th>
-            <td>${editCell(lhBase + '.DHCPServerEnable', pmap[lhBase + '.DHCPServerEnable'])}</td>
+            <td>${editCell(dhcpEnable.path, dhcpEnable.value)}</td>
             <th>${t('DNS Servers')}</th>
-            <td>${editCell(lhBase + '.DNSServers', pmap[lhBase + '.DNSServers'])}</td>
+            <td>${editCell(dnsServers.path, dnsServers.value)}</td>
           </tr>
           <tr>
             <th>${t('DHCP Pool Start')}</th>
-            <td>${editCell(lhBase + '.MinAddress', pmap[lhBase + '.MinAddress'])}</td>
+            <td>${editCell(dhcpStart.path, dhcpStart.value)}</td>
             <th>${t('DHCP Pool End')}</th>
-            <td>${editCell(lhBase + '.MaxAddress', pmap[lhBase + '.MaxAddress'])}</td>
+            <td>${editCell(dhcpEnd.path, dhcpEnd.value)}</td>
           </tr>
         </tbody>
       </table>
