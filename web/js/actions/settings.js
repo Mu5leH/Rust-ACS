@@ -177,6 +177,45 @@ export const settingsActions = {
     await saveSettings();
   },
 
+  'set-settings-tab': (el) => {
+    const root = el.closest('.settings-shell');
+    const tab = el.dataset.settingsTab;
+    if (!root || !tab) return;
+
+    root.querySelectorAll('.settings-nav-item').forEach((button) => {
+      const active = button.dataset.settingsTab === tab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+
+    root.querySelectorAll('[data-settings-panel]').forEach((panel) => {
+      const active = panel.dataset.settingsPanel === tab;
+      panel.classList.toggle('active', active);
+      panel.hidden = !active;
+    });
+
+    try {
+      sessionStorage.setItem('rustacs.settings.tab', tab);
+    } catch (_) {}
+  },
+
+  'set-bulk-role': (el) => {
+    const section = el.closest('[data-bulk-account]');
+    const role = el.dataset.bulkRoleBtn === 'user' ? 'user' : 'super';
+    if (!section) return;
+
+    section.querySelectorAll('[data-bulk-role-btn]').forEach((button) => {
+      const active = button.dataset.bulkRoleBtn === role;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+
+    section.querySelectorAll('[data-bulk-panel]').forEach((panel) => {
+      const active = panel.dataset.bulkPanel === role;
+      panel.hidden = !active;
+    });
+  },
+
   'upload-logo': async () => {
     const file = $('#logoFile')?.files?.[0];
     if (!file) {

@@ -3,13 +3,14 @@ import { esc } from '../../../core/utils.js';
 export function renderVendorProfilesSection(profiles) {
   return `
     <section class="panel settings-span-12">
-      <details class="profiles-disclosure">
-        <summary>
-          <span>
-            <strong>Profil vendor terpasang</strong>
-            <small>${profiles.length} profil siap dipakai untuk parsing parameter</small>
-          </span>
-        </summary>
+      <div class="panel-head">
+        <div>
+          <h2>Profil vendor terpasang</h2>
+          <p>${profiles.length} profil siap dipakai untuk parsing parameter dan path TR-069 perangkat.</p>
+        </div>
+        <span class="tag tag-info">${profiles.length} profil</span>
+      </div>
+      <div class="panel-body">
         <div class="profile-grid">
           ${profiles.map((profile) => `
             <div class="profile-item">
@@ -20,6 +21,6 @@ export function renderVendorProfilesSection(profiles) {
               ${profile.rx_power_paths.slice(0, 2).map((path) => `<code>${esc(path)}</code>`).join('')}
             </div>`).join('')}
         </div>
-      </details>
+      </div>
     </section>`;
 }

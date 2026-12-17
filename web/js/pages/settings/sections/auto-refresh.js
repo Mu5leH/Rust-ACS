@@ -27,7 +27,7 @@ export function renderAutoRefreshSection(settings) {
   const autoRefreshOn = settings.auto_refresh_enabled !== 'false';
 
   return `
-    <section class="panel settings-span-12">
+    <section class="panel settings-span-7">
       <div class="panel-head">
         <div>
           <h2>Refresh otomatis &amp; periodic Inform</h2>

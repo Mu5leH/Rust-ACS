@@ -14,7 +14,7 @@ export function renderBulkAcsSection(settings, profiles) {
   const enabled = settings.bulk_acs_url_enabled === 'true';
 
   return `
-    <section class="panel settings-span-12">
+    <section class="panel settings-span-6">
       <div class="panel-head">
         <div>
           <h2>Ubah URL ACS massal</h2>

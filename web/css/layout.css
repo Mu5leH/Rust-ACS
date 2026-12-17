@@ -404,6 +404,9 @@ body.auth-locked .app-shell {
   .tab,
   .filter-tab,
   .segmented-btn,
+  .settings-nav-item,
+  .settings-tab-panel.active,
+  .bulk-role-btn,
   .device-card,
   .template-chip {
     transition: none !important;

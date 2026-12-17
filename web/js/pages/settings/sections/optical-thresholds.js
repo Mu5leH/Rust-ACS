@@ -7,7 +7,7 @@ export function renderOpticalThresholdsSection(settings) {
   const alarm = settings.rx_alarm_threshold || '-27.0';
 
   return `
-    <section class="panel settings-span-12">
+    <section class="panel settings-span-5">
       <div class="panel-head">
         <div>
           <h2>Ambang redaman optik</h2>
