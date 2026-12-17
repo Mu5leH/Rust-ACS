@@ -4,7 +4,7 @@
 
 # ⚡ Rust-ACS
 
-**Server ACS TR-069 / CWMP Single-Binary Berbasis Rust — Pengganti GenieACS Super Ringan untuk ISP & RT/RW Net Indonesia**
+**Server ACS TR-069 / CWMP Single-Binary Berbasis Rust — Pengganti GenieACS Super Ringan untuk ISP**
 
 **Bahasa Indonesia** | [English](README.en.md)
 
@@ -48,7 +48,7 @@
 
 **Rust-ACS** adalah aplikasi **Auto Configuration Server (ACS)** berbasis protokol **TR-069 / CWMP** dengan **seluruh backend ditulis dari nol dalam bahasa Rust** — tanpa Node.js, tanpa Python, dan tanpa MongoDB. Dashboard Web UI-nya adalah **HTML/CSS/JavaScript vanilla** (tanpa framework, tanpa `npm`, tanpa build step) yang di-embed ke dalam binary saat kompilasi.
 
-Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT Indonesia) dikemas dalam **1 file binary tunggal (~9 MB)** + **1 file database SQLite (WAL mode)**. Tidak ada runtime eksternal yang perlu dipasang — cukup binary + SQLite.
+Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT) dikemas dalam **1 file binary tunggal (~9 MB)** + **1 file database SQLite (WAL mode)**. Tidak ada runtime eksternal yang perlu dipasang — cukup binary + SQLite.
 
 ### 🧱 Stack & Komposisi Kode
 
@@ -66,7 +66,7 @@ Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Das
 <a id="kredit-atribusi"></a>
 ## 🙏 Kredit & Atribusi
 
-Project **Rust-ACS** ini adalah **fork dan edit dari TR069-RUST** yang dibuat pertama kali oleh **Alijaya**:
+Project **Rust-ACS** ini dikembangkan oleh **Fajri Yandi**, sebagai **fork dan edit dari TR069-RUST** yang dibuat pertama kali oleh **Alijaya**:
 
 🔗 **Sumber asli:** [https://git.alijaya.com/alijayanet/TR069-RUST](https://git.alijaya.com/alijayanet/TR069-RUST)
 
@@ -375,5 +375,5 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 
 <div align="center">
 Dibangun dengan ⚡ <b>Rust + Tokio + Axum + SQLite</b> &nbsp;·&nbsp; UI <b>Vanilla JS/CSS</b> ter-embed dalam 1 binary<br>
-Fork &amp; edit dari <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> oleh <b>Alijaya</b>
+Dikembangkan oleh <b>Fajri Yandi</b> &nbsp;·&nbsp; Fork &amp; edit dari <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> oleh <b>Alijaya</b>
 </div>

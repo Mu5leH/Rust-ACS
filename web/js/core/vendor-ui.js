@@ -106,7 +106,7 @@ export function renderVendorDialog() {
             </div>
             <div class="field">
               <label for="vf_name">${t('Nama profil')}</label>
-              <input id="vf_name" data-vendor-field="name" autocomplete="off" placeholder="${t('contoh: Vendor ONT Indonesia')}">
+              <input id="vf_name" data-vendor-field="name" autocomplete="off" placeholder="${t('contoh: Vendor ONT')}">
             </div>
           </div>
 

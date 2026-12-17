@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
     let vendor_engine = vendor::VendorEngine::load(profiles_dir.as_deref(), Some(database.clone()));
 
     info!(
-        "Loaded {} Indonesian ONT vendor profiles (DB: {})",
+        "Loaded {} ONT vendor profiles (DB: {})",
         vendor_engine.len(),
         db_path
     );

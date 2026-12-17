@@ -4,7 +4,7 @@
 
 # ⚡ Rust-ACS
 
-**Single-Binary Rust-Based TR-069 / CWMP ACS Server — An Ultra-Lightweight GenieACS Replacement for Indonesian ISPs & RT/RW Net**
+**Single-Binary Rust-Based TR-069 / CWMP ACS Server — An Ultra-Lightweight GenieACS Replacement for ISPs**
 
 [Bahasa Indonesia](README.md) | **English**
 
@@ -48,7 +48,7 @@
 
 **Rust-ACS** is an **Auto Configuration Server (ACS)** application based on the **TR-069 / CWMP** protocol with **its entire backend written from scratch in Rust** — no Node.js, no Python, and no MongoDB. Its Web Dashboard UI is **vanilla HTML/CSS/JavaScript** (no framework, no `npm`, no build step) embedded into the binary at compile time.
 
-Everything needed for **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Web Dashboard UI, GenieACS Import, and Indonesian ONT Vendor Profiles) is packaged in **1 single binary file (~9 MB)** + **1 SQLite database file (WAL mode)**. There are no external runtimes to install — just the binary + SQLite.
+Everything needed for **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Web Dashboard UI, GenieACS Import, and ONT Vendor Profiles) is packaged in **1 single binary file (~9 MB)** + **1 SQLite database file (WAL mode)**. There are no external runtimes to install — just the binary + SQLite.
 
 ### 🧱 Stack & Code Composition
 
@@ -66,7 +66,7 @@ Everything needed for **core TR-069** (CWMP Server, GenieACS-Compatible NBI API,
 <a id="kredit-atribusi"></a>
 ## 🙏 Credits & Attribution
 
-This **Rust-ACS** project is a **fork and edit of TR069-RUST**, originally created by **Alijaya**:
+This **Rust-ACS** project is developed by **Fajri Yandi**, as a **fork and edit of TR069-RUST**, originally created by **Alijaya**:
 
 🔗 **Original source:** [https://git.alijaya.com/alijayanet/TR069-RUST](https://git.alijaya.com/alijayanet/TR069-RUST)
 
@@ -375,5 +375,5 @@ curl -u acs:acs123 -X PUT "http://<SERVER-IP>:7557/files/firmware.bin" --data-bi
 
 <div align="center">
 Built with ⚡ <b>Rust + Tokio + Axum + SQLite</b> &nbsp;·&nbsp; <b>Vanilla JS/CSS</b> UI embedded in 1 binary<br>
-Fork &amp; edit from <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> by <b>Alijaya</b>
+Developed by <b>Fajri Yandi</b> &nbsp;·&nbsp; Fork &amp; edit from <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> by <b>Alijaya</b>
 </div>

@@ -12,7 +12,8 @@ export const en = {
   'Jeda/aktifkan muat ulang otomatis': 'Pause/resume auto refresh',
   'Ganti tema': 'Change theme',
   'Keluar': 'Sign out',
-  'Fork & edit dari Alijaya': 'Fork & edit from Alijaya',
+  'Dikembangkan oleh Fajri Yandi': 'Developed by Fajri Yandi',
+  'Fork & edit dari TR069-RUST oleh Alijaya': 'Fork & edit of TR069-RUST by Alijaya',
   'Fork & edit dari': 'Fork & edit from',
   'TR069-RUST oleh Alijaya': 'TR069-RUST by Alijaya',
   'Masuk': 'Sign in',
@@ -73,7 +74,7 @@ export const en = {
   "Huruf, angka, '-' atau '_'. ID tidak dapat diubah saat edit.":
     "Letters, numbers, '-' or '_'. ID cannot be changed while editing.",
   'Nama profil': 'Profile name',
-  'contoh: Vendor ONT Indonesia': 'e.g. Indonesian ONT Vendor',
+  'contoh: Vendor ONT': 'e.g. ONT Vendor',
   'Simpan profil': 'Save profile',
   'Edit profil vendor': 'Edit vendor profile',
   'Perbarui pencocokan perangkat atau path TR-069. ID profil dikunci.':
