@@ -9,7 +9,7 @@ import {
   getWifiSummary,
 } from './derive.js';
 
-export function createDeviceContext(device, params, tasks, thresholds = null) {
+export function createDeviceContext(device, params, tasks, thresholds = null, profile = null) {
   const pmap = {};
   params.forEach((param) => {
     pmap[param.path] = param.value;
@@ -41,6 +41,7 @@ export function createDeviceContext(device, params, tasks, thresholds = null) {
     params,
     tasks,
     thresholds: thresholds || { optimal: -20, good: -24, alarm: -27 },
+    profile,
     pmap,
     editButton,
     editCell,
@@ -49,6 +50,6 @@ export function createDeviceContext(device, params, tasks, thresholds = null) {
     optical: getOpticalInfo(pmap, device),
     primaryVlan: getPrimaryVlan(wans),
     portMappings: collectPortMappings(params),
-    wifi: getWifiSummary(params),
+    wifi: getWifiSummary(params, profile),
   };
 }

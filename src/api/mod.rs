@@ -344,6 +344,7 @@ async fn get_device_detail(
     Path(id): Path<String>,
 ) -> impl IntoResponse {
     let db = st.db.clone();
+    let vendor = st.vendor.clone();
     let device_id = id.clone();
     let result = run_blocking(move || -> anyhow::Result<Option<serde_json::Value>> {
         let Some(dev) = db.get_device(&device_id)? else {
@@ -352,11 +353,13 @@ async fn get_device_detail(
         let params = db.get_device_params_list(&device_id).unwrap_or_default();
         let tasks = db.list_tasks(Some(&device_id)).unwrap_or_default();
         let thresholds = db.get_rx_thresholds().unwrap_or_default();
+        let profile = vendor.profile_for_device(&dev.oui, &dev.manufacturer, &dev.model_name);
         Ok(Some(serde_json::json!({
             "device": dev,
             "parameters": params,
             "tasks": tasks,
-            "thresholds": thresholds
+            "thresholds": thresholds,
+            "profile": profile
         })))
     })
     .await;

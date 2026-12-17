@@ -81,7 +81,7 @@ export async function renderDeviceDetail(view) {
     return;
   }
 
-  const context = createDeviceContext(device, params, tasks, response.thresholds);
+  const context = createDeviceContext(device, params, tasks, response.thresholds, response.profile);
   const { optical, wifi } = context;
   const online = isOnline(device.last_inform);
   const txPowerLabel = optical.tx != null

@@ -8,8 +8,8 @@ import {
   shortBand,
 } from '../derive.js';
 
-export function renderWlanTab({ device, params, editCell }) {
-  const wifi = getWifiSummary(params);
+export function renderWlanTab({ device, params, editCell, wifi: contextWifi, profile }) {
+  const wifi = contextWifi || getWifiSummary(params, profile);
   const wlanMap = {};
   wifi.wlans.forEach((wlan) => {
     wlanMap[wlan.idx] = wlan;

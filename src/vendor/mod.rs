@@ -36,6 +36,28 @@ pub struct VendorProfile {
     #[serde(default)]
     pub wlan_password_paths: Vec<String>,
     #[serde(default)]
+    pub wlan_standard_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_mac_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_ip_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_name_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_rssi_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_snr_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_noise_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_radio_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_mode_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_rate_paths: Vec<String>,
+    #[serde(default)]
+    pub associated_auth_paths: Vec<String>,
+    #[serde(default)]
     pub pppoe_user_paths: Vec<String>,
     #[serde(default)]
     pub pppoe_pass_paths: Vec<String>,
@@ -134,6 +156,22 @@ impl VendorEngine {
             .read()
             .map(|profiles| profiles.clone())
             .unwrap_or_default()
+    }
+
+    pub fn profile_for_device(
+        &self,
+        oui: &str,
+        manufacturer: &str,
+        model: &str,
+    ) -> Option<VendorProfile> {
+        let profiles = self
+            .profiles
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if profiles.is_empty() {
+            return None;
+        }
+        detect_profile_in(&profiles, oui, manufacturer, model).cloned()
     }
 
     fn persist_profiles(&self, profiles: &[VendorProfile]) -> Result<(), String> {
@@ -526,6 +564,17 @@ fn normalize_vendor_profile(mut profile: VendorProfile) -> Result<VendorProfile,
     profile.pon_mode_paths = clean_list(profile.pon_mode_paths);
     profile.wlan_ssid_paths = clean_list(profile.wlan_ssid_paths);
     profile.wlan_password_paths = clean_list(profile.wlan_password_paths);
+    profile.wlan_standard_paths = clean_list(profile.wlan_standard_paths);
+    profile.associated_mac_paths = clean_list(profile.associated_mac_paths);
+    profile.associated_ip_paths = clean_list(profile.associated_ip_paths);
+    profile.associated_name_paths = clean_list(profile.associated_name_paths);
+    profile.associated_rssi_paths = clean_list(profile.associated_rssi_paths);
+    profile.associated_snr_paths = clean_list(profile.associated_snr_paths);
+    profile.associated_noise_paths = clean_list(profile.associated_noise_paths);
+    profile.associated_radio_paths = clean_list(profile.associated_radio_paths);
+    profile.associated_mode_paths = clean_list(profile.associated_mode_paths);
+    profile.associated_rate_paths = clean_list(profile.associated_rate_paths);
+    profile.associated_auth_paths = clean_list(profile.associated_auth_paths);
     profile.pppoe_user_paths = clean_list(profile.pppoe_user_paths);
     profile.pppoe_pass_paths = clean_list(profile.pppoe_pass_paths);
     profile.pppoe_ip_paths = clean_list(profile.pppoe_ip_paths);

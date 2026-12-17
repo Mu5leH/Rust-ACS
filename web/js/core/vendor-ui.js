@@ -15,6 +15,17 @@ const VENDOR_LIST_FIELDS = [
   // WiFi & PPPoE
   ['wlan_ssid_paths', 'WLAN SSID paths', ''],
   ['wlan_password_paths', 'WLAN password paths', ''],
+  ['wlan_standard_paths', 'WLAN standard paths', ''],
+  ['associated_mac_paths', 'Client MAC paths', ''],
+  ['associated_ip_paths', 'Client IP paths', ''],
+  ['associated_name_paths', 'Client name paths', ''],
+  ['associated_rssi_paths', 'Client RSSI paths', ''],
+  ['associated_snr_paths', 'Client SNR paths', ''],
+  ['associated_noise_paths', 'Client noise paths', ''],
+  ['associated_radio_paths', 'Client band/radio paths', ''],
+  ['associated_mode_paths', 'Client mode paths', ''],
+  ['associated_rate_paths', 'Client rate paths', ''],
+  ['associated_auth_paths', 'Client auth state paths', ''],
   ['pppoe_user_paths', 'PPPoE username paths', ''],
   ['pppoe_pass_paths', 'PPPoE password paths', ''],
   ['pppoe_ip_paths', 'PPPoE IP paths', ''],
@@ -38,6 +49,22 @@ const VENDOR_FORM_GROUPS = [
       'pppoe_user_paths',
       'pppoe_pass_paths',
       'pppoe_ip_paths',
+    ],
+  ],
+  [
+    t('WiFi client (AssociatedDevice)'),
+    [
+      'wlan_standard_paths',
+      'associated_mac_paths',
+      'associated_ip_paths',
+      'associated_name_paths',
+      'associated_rssi_paths',
+      'associated_snr_paths',
+      'associated_noise_paths',
+      'associated_radio_paths',
+      'associated_mode_paths',
+      'associated_rate_paths',
+      'associated_auth_paths',
     ],
   ],
   [
@@ -70,6 +97,7 @@ export function findVendorProfile(id) {
 function renderVendorListField(key) {
   const field = LIST_FIELD_MAP.get(key);
   if (!field) return '';
+  const isAssociated = key.startsWith('associated_') || key === 'wlan_standard_paths';
   return `
     <div class="field">
       <label for="vf_${key}">${field.label}</label>
@@ -80,6 +108,7 @@ function renderVendorListField(key) {
         rows="2"
         spellcheck="false"
         placeholder="${field.placeholder || t('Satu path per baris')}"></textarea>
+      ${isAssociated ? `<p class="field-hint">${t('Boleh path TR-069 lengkap atau nama leaf saja. Kosongkan untuk memakai mapping bawaan.')}</p>` : ''}
     </div>`;
 }
 

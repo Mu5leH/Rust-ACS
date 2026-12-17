@@ -41,6 +41,52 @@ wlan_password_paths = [
     "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase",
     "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.PreSharedKey",
 ]
+wlan_standard_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Standard",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.X_ZTE-COM_Standard",
+]
+associated_mac_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceMACAddress",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_MACAddress",
+]
+associated_ip_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceIPAddress",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_IPAddress",
+]
+associated_name_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_AssociatedDeviceName",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceName",
+]
+associated_rssi_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_RSSI",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_RSSI",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRssi",
+]
+associated_snr_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_SNR",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_SNR",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceSNR",
+]
+associated_noise_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_Noise",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_Noise",
+]
+associated_radio_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_Radio",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_OperatingFrequencyBand",
+]
+associated_mode_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_ClientMode",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceMode",
+]
+associated_rate_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRate",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.LastDataTransmitRate",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_ClientDataRate",
+]
+associated_auth_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceAuthenticationState",
+]
 pppoe_user_paths = [
     "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username",
     "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Username",
@@ -106,6 +152,45 @@ wlan_password_paths = [
     "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase",
     "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase",
     "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.PreSharedKey",
+]
+wlan_standard_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Standard",
+]
+associated_mac_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceMACAddress",
+]
+associated_ip_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceIPAddress",
+]
+associated_name_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_HW_AssociatedDevicedescriptions",
+]
+associated_rssi_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRssi",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_HW_AssociatedDeviceRssi",
+]
+associated_snr_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceSNR",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_HW_AssociatedDeviceSNR",
+]
+associated_noise_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.Noise",
+]
+associated_radio_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRadio",
+]
+associated_mode_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_HW_AssociatedDeviceMode",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_HW_WLAN_ClientMode",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceStandard",
+]
+associated_rate_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRate",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.LastDataTransmitRate",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_HW_AssociatedDeviceRate",
+]
+associated_auth_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceAuthenticationState",
 ]
 pppoe_user_paths = [
     "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username",
@@ -369,6 +454,48 @@ wlan_password_paths = [
     "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase",
     "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase",
     "Device.WiFi.AccessPoint.1.Security.KeyPassphrase",
+]
+wlan_standard_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Standard",
+]
+associated_mac_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceMACAddress",
+]
+associated_ip_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceIPAddress",
+]
+associated_name_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceName",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_AssociatedDeviceName",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_HW_AssociatedDevicedescriptions",
+]
+associated_rssi_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRssi",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_RSSI",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_RSSI",
+]
+associated_snr_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceSNR",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_SNR",
+]
+associated_noise_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.Noise",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_Noise",
+]
+associated_radio_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRadio",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.X_ZTE-COM_WLAN_Radio",
+]
+associated_mode_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceMode",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceStandard",
+]
+associated_rate_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceRate",
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.LastDataTransmitRate",
+]
+associated_auth_paths = [
+    "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.AssociatedDevice.1.AssociatedDeviceAuthenticationState",
 ]
 pppoe_user_paths = [
     "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username",
