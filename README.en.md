@@ -199,7 +199,7 @@ Enable/disable **Basic Auth** for GenieACS NBI (`:7557`) and CWMP/TR-069 (`:7547
 The installer automatically downloads the ready-to-use binary for your architecture (`x86_64`/`aarch64`) from GitHub Releases / Forgejo Releases. If a prebuilt binary is unavailable, the installer falls back to building from source.
 
 ```bash
-git clone https://forgejo.fajriyandi.com/Yandi/Rust-ACS.git
+git clone https://github.com/fajriyandi/Rust-ACS.git
 cd Rust-ACS
 sudo bash install.sh
 ```
@@ -224,7 +224,7 @@ Optional installer variables:
 ### Option 2 — Build from Source
 
 ```bash
-git clone https://forgejo.fajriyandi.com/Yandi/Rust-ACS.git
+git clone https://github.com/fajriyandi/Rust-ACS.git
 cd Rust-ACS
 
 # Requires a Rust toolchain:

@@ -310,7 +310,7 @@ download_prebuilt() {
       continue
     fi
 
-    echo "$out"
+    printf '%s\n' "$out"
     return 0
   done
   return 1
