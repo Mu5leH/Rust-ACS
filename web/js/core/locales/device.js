@@ -223,6 +223,7 @@ export const en = {
   'Tambah konfigurasi WAN baru': 'Add new WAN configuration',
   'Tambah tag': 'Add tag',
   'Tambah tag...': 'Add tag...',
+  'Tanpa band': 'No band',
   'Tanpa nama': 'Unnamed',
   'Target Host': 'Target Host',
   'Target Internal': 'Internal Target',

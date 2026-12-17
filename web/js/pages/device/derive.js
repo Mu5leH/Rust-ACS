@@ -270,9 +270,25 @@ export function getWlanBand(leaves, idx) {
   const raw = leaves['X_ZTE-COM_OperatingFrequencyBand']
     || leaves['X_ZTE-COM_WLAN_SupportedFrequencyBands']
     || leaves['X_ZTE-COM_WLAN_Radio']
+    || leaves['OperatingFrequencyBand']
+    || leaves['SupportedFrequencyBands']
+    || leaves['Radio']
     || '';
-  if (String(raw).toLowerCase().includes('5')) return '5GHz';
-  if (String(raw).toLowerCase().includes('2.4')) return '2.4GHz';
+  const rawText = String(raw).toLowerCase();
+  if (rawText.includes('5')) return '5GHz';
+  if (rawText.includes('2.4')) return '2.4GHz';
+
+  // Urutan slot berbeda per vendor (Tenda HG7: slot 1-5 = 5 GHz, 6-10 = 2.4 GHz),
+  // jadi utamakan channel aktual sebelum fallback berbasis indeks slot.
+  const channel = Number(String(leaves.Channel ?? '').trim());
+  if (Number.isFinite(channel) && channel > 0) {
+    return channel > 14 ? '5GHz' : '2.4GHz';
+  }
+
+  const ssid = String(leaves.SSID ?? '').trim().toLowerCase();
+  if (/(?:^|[-_\s])5g(?:hz)?$/.test(ssid) || ssid.includes('5ghz')) return '5GHz';
+  if (/(?:^|[-_\s])2\.4g(?:hz)?$/.test(ssid) || ssid.includes('2.4ghz')) return '2.4GHz';
+
   return idx >= 5 ? '5GHz' : '2.4GHz';
 }
 
@@ -579,6 +595,8 @@ export function getWifiSummary(params, profile = null) {
   // Daftar client WiFi yang sebenarnya tersedia di Hosts.Host.* dengan
   // InterfaceType 802.11 + Active=1, jadi pakai itu sebagai fallback.
   const loneActiveWlan = activeWlans.length === 1 ? activeWlans[0] : null;
+  const activeBands = [...new Set(activeWlans.map((wlan) => wlan.band).filter(Boolean))];
+  const onlyActiveBand = activeBands.length === 1 ? activeBands[0] : '';
   const seenMac = new Set(
     associated
       .map((client) => String(client.mac || '').toUpperCase())
@@ -604,7 +622,7 @@ export function getWifiSummary(params, profile = null) {
       hostName: host.HostName || '',
       rssi: '',
       snr: '',
-      radio: loneActiveWlan ? loneActiveWlan.band : '',
+      radio: loneActiveWlan ? loneActiveWlan.band : onlyActiveBand,
       mode: '',
       rate: '',
       auth: '1',
@@ -613,9 +631,12 @@ export function getWifiSummary(params, profile = null) {
     });
   });
 
-  const clientsByBand = { '2.4GHz': 0, '5GHz': 0 };
+  const clientsByBand = { '2.4GHz': 0, '5GHz': 0, unknown: 0 };
   associated.forEach((client) => {
-    if (!client.radio) return;
+    if (!client.radio) {
+      clientsByBand.unknown += 1;
+      return;
+    }
     const band = shortBand(client.radio) === '5G' ? '5GHz' : '2.4GHz';
     clientsByBand[band] += 1;
   });
@@ -632,6 +653,7 @@ export function getWifiSummary(params, profile = null) {
 export function bandBreakdownHtml(clientsByBand) {
   const count24 = Number(clientsByBand?.['2.4GHz'] || 0);
   const count5 = Number(clientsByBand?.['5GHz'] || 0);
+  const unknown = Number(clientsByBand?.unknown || 0);
 
   const item = (label, count) => `
     <span class="band-item">
@@ -640,5 +662,5 @@ export function bandBreakdownHtml(clientsByBand) {
       <span class="band-unit">${t('client')}</span>
     </span>`;
 
-  return `<span class="band-breakdown">${item('2.4 GHz', count24)}${item('5 GHz', count5)}</span>`;
+  return `<span class="band-breakdown">${item('2.4 GHz', count24)}${item('5 GHz', count5)}${unknown > 0 ? item(t('Tanpa band'), unknown) : ''}</span>`;
 }

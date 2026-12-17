@@ -85,8 +85,12 @@ export function renderWlanTab({ device, params, editCell, wifi: contextWifi, pro
       </tr>`;
   }).join('');
 
-  const wlanOptions = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `
-    <option value="${n}" ${n === 2 ? 'selected' : ''}>WLAN ${n} (${n >= 5 ? '5GHz' : '2.4GHz'})</option>`).join('');
+  const maxWlanSlot = Math.max(8, ...wlans.map((wlan) => wlan.idx));
+  const wlanOptions = Array.from({ length: maxWlanSlot }, (_, i) => i + 1).map((n) => {
+    const band = wlanMap[n]?.band || (n >= 5 ? '5GHz' : '2.4GHz');
+    return `
+    <option value="${n}" ${n === 2 ? 'selected' : ''}>WLAN ${n} (${band})</option>`;
+  }).join('');
 
   return `
     <div class="row-between gap-bottom">
