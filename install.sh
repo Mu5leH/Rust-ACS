@@ -130,10 +130,29 @@ check_candidate() {
   return 0
 }
 
+source_newer_than() {
+  local bin="$1"
+  local paths=()
+  local p
+  for p in \
+    "$SCRIPT_DIR/src" \
+    "$SCRIPT_DIR/web" \
+    "$SCRIPT_DIR/migrations" \
+    "$SCRIPT_DIR/profiles" \
+    "$SCRIPT_DIR/Cargo.toml" \
+    "$SCRIPT_DIR/Cargo.lock"; do
+    [ -e "$p" ] && paths+=("$p")
+  done
+  [ "${#paths[@]}" -gt 0 ] || return 1
+
+  local newer
+  newer="$(find "${paths[@]}" -newer "$bin" -print -quit 2>/dev/null || true)"
+  [ -n "$newer" ]
+}
+
 find_local_binary() {
   local candidates=(
     "${RUST_ACS_BIN:-${RUST_TR069_BIN:-}}"
-    "$SCRIPT_DIR/target/release/rust-acs"
     "$SCRIPT_DIR/rust-acs"
     "$SCRIPT_DIR/rust-acs-linux-$BIN_ARCH"
     "$SCRIPT_DIR/rust-acs-linux-$ALT_ARCH"
@@ -142,6 +161,17 @@ find_local_binary() {
   for c in "${candidates[@]}"; do
     if check_candidate "$c"; then return 0; fi
   done
+
+  local built="$SCRIPT_DIR/target/release/rust-acs"
+  if [ -f "$built" ]; then
+    if source_newer_than "$built"; then
+      log "Binary $built lebih lama dari source terbaru; akan build ulang dari source." >&2
+      return 2
+    elif check_candidate "$built"; then
+      echo "$built"
+      return 0
+    fi
+  fi
   return 1
 }
 
@@ -389,13 +419,18 @@ backup_db() {
 }
 
 # --- 4. Pilih binary: lokal terbaru -> rilis -> dist -> build dari source ---
-BIN_SRC="$(find_local_binary || true)"
+NEED_SOURCE_BUILD=0
+LOCAL_BIN_RC=0
+BIN_SRC="$(find_local_binary)" || LOCAL_BIN_RC=$?
+if [ "$LOCAL_BIN_RC" -eq 2 ]; then
+  NEED_SOURCE_BUILD=1
+fi
 
-if [ -z "$BIN_SRC" ] && [ "${RUST_ACS_FORCE_BUILD:-0}" != "1" ]; then
+if [ -z "$BIN_SRC" ] && [ "$NEED_SOURCE_BUILD" != "1" ] && [ "${RUST_ACS_FORCE_BUILD:-0}" != "1" ]; then
   BIN_SRC="$(download_prebuilt || true)"
 fi
 
-if [ -z "$BIN_SRC" ] && [ "${RUST_ACS_FORCE_BUILD:-0}" != "1" ]; then
+if [ -z "$BIN_SRC" ] && [ "$NEED_SOURCE_BUILD" != "1" ] && [ "${RUST_ACS_FORCE_BUILD:-0}" != "1" ]; then
   BIN_SRC="$(find_dist_binary || true)"
   if [ -n "$BIN_SRC" ]; then
     log "PERINGATAN: memakai binary darurat dari dist/ ($BIN_SRC)." >&2

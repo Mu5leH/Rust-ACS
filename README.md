@@ -251,7 +251,7 @@ git pull
 sudo bash install.sh
 ```
 
-Secara default `install.sh` memakai binary prebuilt terbaru (atau mengunduhnya bila belum ada); untuk mengubah kode sumber dan build ulang sendiri:
+Jika `target/release/rust-acs` sudah ada tetapi lebih lama dari source (`src/`, `web/`, `Cargo.toml`, dll), `install.sh` otomatis build ulang dari source. Untuk memaksa build ulang walau binary terlihat masih baru:
 
 ```bash
 RUST_ACS_FORCE_BUILD=1 sudo -E bash install.sh
@@ -263,7 +263,7 @@ Selain itu installer sekarang:
 - menghentikan service sebelum upgrade dan memastikan port `7547/7557/15100` bebas (gagal cepat dengan pesan jelas jika masih dipakai);
 - mem-backup DB ke `/opt/rust-acs/rust-acs.db.bak-<tanggal>` (5 backup terbaru disimpan);
 - menjalankan smoke test binary (`rust-acs --version`) sebelum dipasang;
-- memprioritaskan binary lokal terbaru (`target/release/rust-acs`); folder `dist/` hanya dipakai sebagai upaya terakhir dan memunculkan peringatan;
+- memakai `target/release/rust-acs` hanya jika lebih baru dari seluruh source; jika sudah stale, installer otomatis build ulang dari source. Folder `dist/` hanya dipakai sebagai upaya terakhir dan memunculkan peringatan;
 - mencetak log `journalctl` lalu keluar dengan kode 1 bila service gagal start.
 
 > Uji lokal Windows/Linux:
