@@ -354,36 +354,119 @@ export function getWifiSummary(params) {
     .map((item) => {
       const leaves = item.leaves;
       const wlan = wlanByIdx[item.wlan];
-      const mac = leaves.AssociatedDeviceMACAddress || leaves.X_ZTE-COM_MACAddress || leaves.MACAddress || '-';
+      // Older ZTE (e.g., F660) uses different casing/vendor leaf names than
+      // newer ZTE (F670L), so match names case-insensitively and accept aliases.
+      const pickLeaf = (names) => {
+        for (const name of names) {
+          const value = leaves[name];
+          if (value !== undefined && value !== null && String(value).trim() !== '') {
+            return String(value).trim();
+          }
+        }
+        const lowerLeaves = {};
+        for (const [key, value] of Object.entries(leaves)) {
+          if (value === undefined || value === null || String(value).trim() === '') continue;
+          const lowerKey = key.toLowerCase();
+          if (lowerLeaves[lowerKey] === undefined) lowerLeaves[lowerKey] = String(value).trim();
+        }
+        for (const name of names) {
+          const value = lowerLeaves[name.toLowerCase()];
+          if (value !== undefined) return value;
+        }
+        return '';
+      };
+
+      const mac = pickLeaf([
+        'AssociatedDeviceMACAddress',
+        'X_ZTE-COM_MACAddress',
+        'X_ZTE-COM_MAC',
+        'MACAddress',
+      ]) || '-';
       const hostName = hostByMac[String(mac).toUpperCase()] || '';
-      const name = leaves['X_ZTE-COM_AssociatedDeviceName'] || hostName || '';
-      const rssi = leaves['X_ZTE-COM_WLAN_RSSI']
-        || leaves['X_ZTE-COM_Rssi']
-        || leaves.AssociatedDeviceRssi
-        || leaves['X_ZTE-COM_WLAN_ClientSignalStrength']
-        || leaves['X_ZTE-COM_SignalStrength']
-        || leaves.X_CMCC_RSSI
-        || leaves.X_CT_COM_RSSI
-        || leaves.RSSI
-        || '';
-      const snr = leaves['X_ZTE-COM_WLAN_SNR'] || '';
-      const radio = leaves['X_ZTE-COM_WLAN_Radio'] || (wlan ? wlan.band : '');
-      const auth = leaves.AssociatedDeviceAuthenticationState || leaves.AuthenticationState || '';
-      const isConnected = auth === '1' || String(auth).toLowerCase() === 'true';
+      const name = pickLeaf([
+        'X_ZTE-COM_AssociatedDeviceName',
+        'X_ZTE-COM_DeviceName',
+        'X_ZTE-COM_ClientName',
+        'X_ZTE-COM_Name',
+        'AssociatedDeviceName',
+      ]) || hostName || '';
+      const rssi = pickLeaf([
+        'X_ZTE-COM_WLAN_RSSI',
+        'X_ZTE-COM_RSSI',
+        'X_ZTE-COM_Rssi',
+        'AssociatedDeviceRssi',
+        'X_ZTE-COM_WLAN_ClientSignalStrength',
+        'X_ZTE-COM_SignalStrength',
+        'X_CMCC_RSSI',
+        'X_CT_COM_RSSI',
+        'RSSI',
+      ]);
+      const noise = pickLeaf([
+        'X_ZTE-COM_WLAN_Noise',
+        'X_ZTE-COM_Noise',
+        'Noise',
+      ]);
+      let snr = pickLeaf([
+        'X_ZTE-COM_WLAN_SNR',
+        'X_ZTE-COM_SNR',
+        'AssociatedDeviceSNR',
+        'SNR',
+      ]);
+      if (!snr && rssi && noise) {
+        const rssiNum = toNumber(rssi);
+        const noiseNum = toNumber(noise);
+        if (rssiNum !== null && noiseNum !== null && rssiNum > noiseNum) {
+          snr = String(Math.round(rssiNum - noiseNum));
+        }
+      }
+      const radio = pickLeaf([
+        'X_ZTE-COM_WLAN_Radio',
+        'X_ZTE-COM_OperatingFrequencyBand',
+        'X_ZTE-COM_WLAN_SupportedFrequencyBands',
+      ]) || (wlan ? wlan.band : '');
+      const auth = pickLeaf([
+        'AssociatedDeviceAuthenticationState',
+        'AuthenticationState',
+        'X_ZTE-COM_AuthenticationState',
+        'AuthState',
+      ]);
+      const isConnected = auth === ''
+        || auth === '1'
+        || String(auth).toLowerCase() === 'true';
       return {
         ...item,
         mac,
-        ip: leaves.AssociatedDeviceIPAddress || leaves.IPAddress || '',
+        ip: pickLeaf([
+          'AssociatedDeviceIPAddress',
+          'X_ZTE-COM_IPAddress',
+          'IPAddress',
+        ]),
         name,
         hostName,
         rssi,
         snr,
         radio: radio || '2.4GHz',
-        mode: leaves['X_ZTE-COM_WLAN_ClientMode'] || '',
-        rate: leaves['X_ZTE-COM_WLAN_ClientDataRate']
-          || leaves.AssociatedDeviceRate
-          || leaves.LastDataTransmitRate
-          || '',
+        mode: pickLeaf([
+          'X_ZTE-COM_WLAN_ClientMode',
+          'X_ZTE-COM_ClientMode',
+          'X_ZTE-COM_WLAN_Mode',
+          'X_ZTE-COM_Mode',
+          'AssociatedDeviceMode',
+          'OperatingStandard',
+        ]),
+        rate: pickLeaf([
+          'X_ZTE-COM_WLAN_ClientDataRate',
+          'X_ZTE-COM_ClientDataRate',
+          'AssociatedDeviceRate',
+          'LastDataTransmitRate',
+          'X_ZTE-COM_WLAN_ClientTxRate',
+          'X_ZTE-COM_TXRate',
+          'X_ZTE-COM_WLAN_ClientRxRate',
+          'X_ZTE-COM_RXRate',
+          'X_ZTE-COM_DataRate',
+          'X_ZTE-COM_Rate',
+          'Rate',
+        ]),
         auth,
         isConnected,
         ssid: wlan ? wlan.ssid : '',
