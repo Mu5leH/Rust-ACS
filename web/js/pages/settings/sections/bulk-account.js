@@ -11,30 +11,64 @@ function targetOptions(profiles, selected) {
       <option value="${esc(profile.id)}" ${target === profile.id ? 'selected' : ''}>${t('Khusus vendor: {name}', { name: esc(profile.name) })}</option>`).join('')}`;
 }
 
+const ROLE_CONFIG = {
+  super: {
+    key: 'superuser',
+    prefix: 'su',
+    title: () => t('SuperAdmin'),
+    desc: () => t('Akun admin penuh web GUI ONT'),
+    action: 'run-bulk-su',
+    buttonId: 'btnRunBulkSu',
+    resultId: 'bulkSuResult',
+    statusId: 'suStatusTag',
+    toggleAction: 'toggle-bulk-su-state',
+    icon: 'key',
+  },
+  user: {
+    key: 'user',
+    prefix: 'ru',
+    title: () => t('User Biasa'),
+    desc: () => t('Akun pengguna biasa web GUI ONT'),
+    action: 'run-bulk-ru',
+    buttonId: 'btnRunBulkRu',
+    resultId: 'bulkRuResult',
+    statusId: 'ruStatusTag',
+    toggleAction: 'toggle-bulk-ru-state',
+    icon: 'user',
+  },
+  wan: {
+    key: 'wan_user',
+    prefix: 'wu',
+    title: () => t('WAN Remote User'),
+    desc: () => t('Akun remote access modem via WAN (Tenda)'),
+    action: 'run-bulk-wu',
+    buttonId: 'btnRunBulkWu',
+    resultId: 'bulkWuResult',
+    statusId: 'wuStatusTag',
+    toggleAction: 'toggle-bulk-wu-state',
+    icon: 'globe',
+  },
+};
+
 function renderRolePanel(role, settings, profiles) {
-  const isSuper = role === 'super';
-  const prefix = isSuper ? 'su' : 'ru';
-  const enabled = (isSuper ? settings.bulk_superuser_enabled : settings.bulk_user_enabled) === 'true';
-  const target = isSuper ? settings.bulk_superuser_target : settings.bulk_user_target;
-  const username = isSuper ? settings.bulk_superuser_user : settings.bulk_user_user;
-  const password = isSuper ? settings.bulk_superuser_pass : settings.bulk_user_pass;
-  const auto = isSuper ? settings.bulk_superuser_auto : settings.bulk_user_auto;
-  const roleTitle = isSuper ? t('SuperAdmin') : t('User Biasa');
-  const roleDesc = isSuper ? t('Akun admin penuh web GUI ONT') : t('Akun pengguna biasa web GUI ONT');
-  const action = isSuper ? 'run-bulk-su' : 'run-bulk-ru';
-  const buttonId = isSuper ? 'btnRunBulkSu' : 'btnRunBulkRu';
-  const resultId = isSuper ? 'bulkSuResult' : 'bulkRuResult';
-  const statusId = isSuper ? 'suStatusTag' : 'ruStatusTag';
-  const toggleAction = isSuper ? 'toggle-bulk-su-state' : 'toggle-bulk-ru-state';
+  const cfg = ROLE_CONFIG[role];
+  const { key, prefix } = cfg;
+  const enabled = settings[`bulk_${key}_enabled`] === 'true';
+  const target = settings[`bulk_${key}_target`];
+  const username = settings[`bulk_${key}_user`];
+  const password = settings[`bulk_${key}_pass`];
+  const auto = settings[`bulk_${key}_auto`];
+  const roleTitle = cfg.title();
+  const roleDesc = cfg.desc();
 
   return `
-    <div class="bulk-role-panel" data-bulk-panel="${role}" ${isSuper ? '' : 'hidden'}>
+    <div class="bulk-role-panel" data-bulk-panel="${role}" ${role === 'super' ? '' : 'hidden'}>
       <div class="bulk-role-head">
         <div>
           <strong>${roleTitle}</strong>
           <small>${roleDesc}</small>
         </div>
-        <span class="tag ${enabled ? 'tag-on' : 'tag-warn'}" id="${statusId}">
+        <span class="tag ${enabled ? 'tag-on' : 'tag-warn'}" id="${cfg.statusId}">
           ${enabled ? t('Aktif') : t('Nonaktif')}
         </span>
       </div>
@@ -42,7 +76,7 @@ function renderRolePanel(role, settings, profiles) {
       <div class="form-grid mb-12">
         <div class="field">
           <label for="s_${prefix}_enabled">${t('Status fitur')}</label>
-          <select id="s_${prefix}_enabled" data-change="${toggleAction}">
+          <select id="s_${prefix}_enabled" data-change="${cfg.toggleAction}">
             <option value="false" ${!enabled ? 'selected' : ''}>${t('Nonaktif (terkunci aman)')}</option>
             <option value="true" ${enabled ? 'selected' : ''}>${t('Aktif - siap dijalankan')}</option>
           </select>
@@ -88,15 +122,30 @@ function renderRolePanel(role, settings, profiles) {
           <button
             type="button"
             class="btn btn-sm"
-            id="${buttonId}"
-            data-action="${action}"
+            id="${cfg.buttonId}"
+            data-action="${cfg.action}"
             ${enabled ? '' : 'disabled'}>
             ${icon('zap', 'icon-sm')} ${t('Jalankan massal')}
           </button>
         </div>
       </div>
-      <div id="${resultId}" class="result-text"></div>
+      <div id="${cfg.resultId}" class="result-text"></div>
     </div>`;
+}
+
+function roleButton(role, label, desc, active = false) {
+  const cfg = ROLE_CONFIG[role];
+  return `
+    <button
+      type="button"
+      class="bulk-role-btn ${active ? 'active' : ''}"
+      data-action="set-bulk-role"
+      data-bulk-role-btn="${role}"
+      role="tab"
+      aria-selected="${active ? 'true' : 'false'}">
+      <span class="bulk-role-icon">${icon(cfg.icon, 'icon-sm')}</span>
+      <span><strong>${t(label)}</strong><small>${t(desc)}</small></span>
+    </button>`;
 }
 
 export function renderBulkAccountSection(settings, profiles) {
@@ -105,37 +154,21 @@ export function renderBulkAccountSection(settings, profiles) {
       <div class="panel-head">
         <div>
           <h2>${t('Ganti akun login ONT massal')}</h2>
-          <p>${t('Pilih SuperAdmin atau User Biasa, lalu ubah username/password massal. Path TR-069 dideteksi otomatis untuk ZTE, Huawei, FiberHome, CIOT/ZICG, dan Nokia.')}</p>
+          <p>${t('Pilih SuperAdmin, User Biasa, atau WAN Remote User, lalu ubah username/password massal. Path TR-069 dideteksi otomatis untuk ZTE, Huawei, FiberHome, CIOT/ZICG, Tenda/TDTC, dan Nokia.')}</p>
         </div>
-        <span class="tag tag-info">${t('2 role')}</span>
+        <span class="tag tag-info">${t('3 role')}</span>
       </div>
 
       <div class="panel-body">
         <div class="bulk-role-switch" role="tablist" aria-label="${t('Jenis akun yang diubah')}">
-          <button
-            type="button"
-            class="bulk-role-btn active"
-            data-action="set-bulk-role"
-            data-bulk-role-btn="super"
-            role="tab"
-            aria-selected="true">
-            <span class="bulk-role-icon">${icon('key', 'icon-sm')}</span>
-            <span><strong>${t('SuperAdmin')}</strong><small>${t('Admin penuh ONT')}</small></span>
-          </button>
-          <button
-            type="button"
-            class="bulk-role-btn"
-            data-action="set-bulk-role"
-            data-bulk-role-btn="user"
-            role="tab"
-            aria-selected="false">
-            <span class="bulk-role-icon">${icon('user', 'icon-sm')}</span>
-            <span><strong>${t('User Biasa')}</strong><small>${t('Akun pengguna ONT')}</small></span>
-          </button>
+          ${roleButton('super', 'SuperAdmin', 'Admin penuh ONT', true)}
+          ${roleButton('user', 'User Biasa', 'Akun pengguna ONT')}
+          ${roleButton('wan', 'WAN Remote User', 'Remote access modem via WAN (Tenda)')}
         </div>
 
         ${renderRolePanel('super', settings, profiles)}
         ${renderRolePanel('user', settings, profiles)}
+        ${renderRolePanel('wan', settings, profiles)}
       </div>
     </section>`;
 }

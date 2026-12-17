@@ -184,6 +184,43 @@ pub fn resolve_regular_user_params(
     updates
 }
 
+/// WAN Remote Access account (Tenda/TDTC). Only queued when the device exposes the TDTC WebUserInfo paths.
+pub fn resolve_wan_user_params(
+    _vendor_profile: &str,
+    pmap: &HashMap<String, String>,
+    username: &str,
+    password: &str,
+) -> Vec<serde_json::Value> {
+    let user_path = "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.WanUserName";
+    let pass_path = "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.WanUserPassword";
+    // Tenda/TDTC dikenali dari parameter DeviceInfo.X_TDTC_* walau subtree
+    // X_TDTC_UserInterface belum sempat di-refresh pada perangkat baru.
+    let is_tenda = pmap
+        .keys()
+        .any(|k| k.contains("X_TDTC_") || k.contains("X_TDTC-"));
+    let supported = pmap.contains_key(user_path) || pmap.contains_key(pass_path) || is_tenda;
+    if !supported {
+        return Vec::new();
+    }
+
+    let mut updates = Vec::new();
+    if !username.is_empty() {
+        updates.push(serde_json::json!({
+            "name": user_path,
+            "value": username,
+            "type": "xsd:string"
+        }));
+    }
+    if !password.is_empty() {
+        updates.push(serde_json::json!({
+            "name": pass_path,
+            "value": password,
+            "type": "xsd:string"
+        }));
+    }
+    updates
+}
+
 fn mark_unsupported_subtrees(db: &Db, device_id: &str, paths: &[String]) {
     if paths.is_empty() {
         return;
@@ -712,6 +749,21 @@ pub async fn cwmp_handler(
                     let ru_updates = resolve_regular_user_params(&tel.vendor_profile, &all_params, ru_u, ru_p);
                     if !ru_updates.is_empty() {
                         let _ = state.db.enqueue_task(&device_id, "set_params", &serde_json::json!({ "params": ru_updates }));
+                    }
+                }
+            }
+
+            // Optional No-Script Auto-Provision: WAN Remote User (Tenda) on new device / BOOTSTRAP / BOOT
+            if is_boot
+                && settings.get("bulk_wan_user_enabled").map(|v| v == "true").unwrap_or(false)
+                && settings.get("bulk_wan_user_auto").map(|v| v == "true").unwrap_or(false)
+            {
+                let wu_u = settings.get("bulk_wan_user_user").map(|s| s.trim()).unwrap_or("");
+                let wu_p = settings.get("bulk_wan_user_pass").map(|s| s.trim()).unwrap_or("");
+                if !wu_u.is_empty() || !wu_p.is_empty() {
+                    let wu_updates = resolve_wan_user_params(&tel.vendor_profile, &all_params, wu_u, wu_p);
+                    if !wu_updates.is_empty() {
+                        let _ = state.db.enqueue_task(&device_id, "set_params", &serde_json::json!({ "params": wu_updates }));
                     }
                 }
             }

@@ -26,6 +26,10 @@ export const en = {
     'Bulk Regular User Change feature is still disabled. Enable and save it in the form first.',
   'Isi minimal Username atau Password User Biasa baru terlebih dahulu.':
     'Enter at least a new Regular User Username or Password first.',
+  'Fitur Ganti WAN Remote User Massal masih Nonaktif. Aktifkan & simpan dulu di form.':
+    'Bulk WAN Remote User Change feature is still disabled. Enable and save it in the form first.',
+  'Isi minimal Username atau Password WAN Remote User baru terlebih dahulu.':
+    'Enter at least a new WAN Remote User Username or Password first.',
   'Fitur Ubah URL TR-069 Massal masih Nonaktif. Aktifkan & simpan dulu di form.':
     'Bulk TR-069 URL Change feature is still disabled. Enable and save it in the form first.',
   'URL TR-069 wajib diawali http:// atau https:// (contoh: http://192.168.8.8:7547/)':
@@ -60,6 +64,8 @@ export const patterns = [
     'Queued SuperUser change to $1 ONTs ($2 summons running in background)'],
   [/^Berhasil antrekan ganti User Biasa ke (\d+) ONT \((\d+) Summon berjalan di background\)$/,
     'Queued Regular User change to $1 ONTs ($2 summons running in background)'],
+  [/^Berhasil antrekan ganti WAN Remote User ke (\d+) ONT \((\d+) Summon berjalan di background\)$/,
+    'Queued WAN Remote User change to $1 ONTs ($2 summons running in background)'],
   [/^Interval (\d+) detik diantrekan ke (\d+) ONT \((\d+) Summon di background\)$/,
     'Interval of $1 seconds queued to $2 ONTs ($3 summons in background)'],
   [/^URL TR-069 \((.*)\) diantrekan ke (\d+) ONT \((\d+) Summon di background\)$/,

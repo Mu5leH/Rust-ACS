@@ -96,6 +96,8 @@ export const en = {
   'Khusus vendor: {name}': 'Vendor only: {name}',
   'SuperAdmin': 'SuperAdmin',
   'User Biasa': 'Regular User',
+  'WAN Remote User': 'WAN Remote User',
+  'Remote access modem via WAN (Tenda)': 'Remote access to modem via WAN (Tenda)',
   'Akun admin penuh web GUI ONT': 'Full ONT web GUI admin account',
   'Akun pengguna biasa web GUI ONT': 'Regular ONT web GUI user account',
   'Status fitur': 'Feature status',
@@ -115,7 +117,10 @@ export const en = {
   'Ganti akun login ONT massal': 'Bulk change ONT login accounts',
   'Pilih SuperAdmin atau User Biasa, lalu ubah username/password massal. Path TR-069 dideteksi otomatis untuk ZTE, Huawei, FiberHome, CIOT/ZICG, dan Nokia.':
     'Choose SuperAdmin or Regular User, then change usernames/passwords in bulk. TR-069 paths are detected automatically for ZTE, Huawei, FiberHome, CIOT/ZICG, and Nokia.',
+  'Pilih SuperAdmin, User Biasa, atau WAN Remote User, lalu ubah username/password massal. Path TR-069 dideteksi otomatis untuk ZTE, Huawei, FiberHome, CIOT/ZICG, Tenda/TDTC, dan Nokia.':
+    'Choose SuperAdmin, Regular User, or WAN Remote User, then change usernames/passwords in bulk. TR-069 paths are detected automatically for ZTE, Huawei, FiberHome, CIOT/ZICG, Tenda/TDTC, and Nokia.',
   '2 role': '2 roles',
+  '3 role': '3 roles',
   'Jenis akun yang diubah': 'Account type to change',
   'Admin penuh ONT': 'Full ONT admin',
   'Akun pengguna ONT': 'ONT user account',

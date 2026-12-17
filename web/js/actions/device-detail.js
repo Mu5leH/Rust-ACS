@@ -423,7 +423,16 @@ export const deviceDetailActions = {
     const pickPath = (candidates) => candidates.find((candidate) => detected.includes(candidate)) || candidates[0];
     const updates = [];
 
-    if (role === 'super') {
+    if (role === 'wan') {
+      const userCandidates = [
+        'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.WanUserName',
+      ];
+      const passCandidates = [
+        'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.WanUserPassword',
+      ];
+      if (username) updates.push({ name: pickPath(userCandidates), value: username });
+      if (password) updates.push({ name: pickPath(passCandidates), value: password });
+    } else if (role === 'super') {
       const userCandidates = vendor === 'huawei'
         ? ['InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName']
         : vendor === 'fiberhome'

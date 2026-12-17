@@ -115,6 +115,11 @@ export async function saveSettings() {
     bulk_user_target: fieldValue('#s_ru_target', 'online'),
     bulk_user_user: fieldValue('#s_ru_user', ''),
     bulk_user_pass: fieldValue('#s_ru_pass', ''),
+    bulk_wan_user_enabled: fieldValue('#s_wu_enabled', 'false'),
+    bulk_wan_user_auto: isChecked('#s_wu_auto') ? 'true' : 'false',
+    bulk_wan_user_target: fieldValue('#s_wu_target', 'online'),
+    bulk_wan_user_user: fieldValue('#s_wu_user', ''),
+    bulk_wan_user_pass: fieldValue('#s_wu_pass', ''),
     bulk_acs_url_enabled: fieldValue('#s_acs_enabled', 'false'),
     bulk_acs_url_auto: isChecked('#s_acs_auto') ? 'true' : 'false',
     bulk_acs_url_target: fieldValue('#s_acs_target', 'online'),
@@ -247,7 +252,7 @@ export const settingsActions = {
 
   'set-bulk-role': (el) => {
     const section = el.closest('[data-bulk-account]');
-    const role = el.dataset.bulkRoleBtn === 'user' ? 'user' : 'super';
+    const role = ['super', 'user', 'wan'].includes(el.dataset.bulkRoleBtn) ? el.dataset.bulkRoleBtn : 'super';
     if (!section) return;
 
     section.querySelectorAll('[data-bulk-role-btn]').forEach((button) => {
@@ -554,6 +559,65 @@ export const settingsActions = {
       const message = result.error || t('Gagal menjalankan ganti User Biasa massal');
       toast(message, 'error');
       setBulkResult('#bulkRuResult', message, 'error');
+    }
+  },
+
+  'toggle-bulk-wu-state': (el) => {
+    const enabled = el.value === 'true';
+    setBulkButtonState({
+      enabled,
+      buttonSelector: '#btnRunBulkWu',
+      tagSelector: '#wuStatusTag',
+    });
+  },
+
+  'run-bulk-wu': async () => {
+    if ($('#s_wu_enabled')?.value !== 'true') {
+      toast(t('Aktifkan status fitur massal terlebih dahulu'));
+      return;
+    }
+
+    const username = ($('#s_wu_user')?.value || '').trim();
+    const password = ($('#s_wu_pass')?.value || '').trim();
+    const target = $('#s_wu_target')?.value || 'online';
+    const summon = Boolean($('#s_wu_summon')?.checked);
+
+    if (!username && !password) {
+      toast(t('Isi minimal username atau password WAN Remote User baru'));
+      return;
+    }
+
+    const targetLabel = $('#s_wu_target')?.selectedOptions?.[0]?.textContent || target;
+    const unchanged = t('(tidak diubah)');
+    const confirmed = confirm(t('Yakin jalankan ganti WAN Remote User login ONU secara massal?\n\nTarget: {target}\nUsername baru: {username}\nPassword baru: {password}\nAuto summon: {summon}', {
+      target: targetLabel,
+      username: username || unchanged,
+      password: password ? '••••••••' : unchanged,
+      summon: summon ? t('Ya') : t('Tidak'),
+    }));
+    if (!confirmed) return;
+
+    await saveSettings();
+    setBulkResult('#bulkWuResult', t('Mengantrekan task WAN Remote User ke ONT target...'));
+
+    const result = await api('/api/devices/bulk-wan-user', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, target, summon }),
+    });
+
+    if (result.ok) {
+      toast(result.message || t('Task WAN Remote User diantrekan'));
+      setBulkResult(
+        '#bulkWuResult',
+        t('{message} (total perangkat di DB: {total})', {
+          message: result.message || t('Task WAN Remote User diantrekan'),
+          total: result.total_devices ?? '-',
+        })
+      );
+    } else {
+      const message = result.error || t('Gagal menjalankan ganti WAN Remote User massal');
+      toast(message, 'error');
+      setBulkResult('#bulkWuResult', message, 'error');
     }
   },
 };

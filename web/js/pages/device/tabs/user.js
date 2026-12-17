@@ -9,6 +9,8 @@ const KNOWN_USERS = [
   [t('Admin Enable (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminEnable'],
   [t('User Biasa (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserName'],
   [t('Pass Biasa (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserPassword'],
+  [t('WAN Remote User (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.WanUserName'],
+  [t('WAN Remote Pass (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.WanUserPassword'],
   [t('SuperAdmin User (ZTE)'), 'InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName'],
   [t('SuperAdmin Pass (ZTE)'), 'InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword'],
   [t('SuperAdmin User (CMCC)'), 'InternetGatewayDevice.DeviceInfo.X_CMCC_TeleComAccount.Username'],
@@ -62,6 +64,7 @@ export function renderUserTab({ device, params, pmap, editCell, webIp }) {
 
   state.detectedUserPaths = detected.map((item) => item[1]);
   const rows = detected.length > 0 ? detected : KNOWN_USERS.slice(0, 6);
+  const hasWanUser = detected.some(([, path]) => path.toLowerCase().includes('wanuser'));
 
   return `
     <div class="subpanel">
@@ -79,6 +82,7 @@ export function renderUserTab({ device, params, pmap, editCell, webIp }) {
           <select id="u_role">
             <option value="super">${t('SuperAdmin (admin penuh)')}</option>
             <option value="user">${t('User biasa')}</option>
+            ${hasWanUser ? `<option value="wan">${t('WAN Remote User (Tenda)')}</option>` : ''}
           </select>
         </div>
         <div class="field">

@@ -255,6 +255,8 @@ export const en = {
   'User Biasa (Huawei)': 'Regular User (Huawei)',
   'User Biasa (Nokia/Std)': 'Regular User (Nokia/Std)',
   'User Biasa (Tenda)': 'Regular User (Tenda)',
+  'WAN Remote Pass (Tenda)': 'WAN Remote Pass (Tenda)',
+  'WAN Remote User (Tenda)': 'WAN Remote User (Tenda)',
   'User biasa': 'Regular user',
   'Username baru (opsional)': 'New username (optional)',
   'VLAN Aktif': 'Active VLAN',
