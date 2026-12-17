@@ -602,9 +602,15 @@ export function getWifiSummary(params, profile = null) {
       .map((client) => String(client.mac || '').toUpperCase())
       .filter((mac) => mac && mac !== '-'),
   );
-  const wifiHosts = Object.values(hostMap)
-    .filter((host) => isWifiHost(host) && isActiveHost(host))
-    .sort((a, b) => a.idx - b.idx);
+  const hasAssociatedDevices = associated.some((client) => client.mac && client.mac !== '-');
+  // Hosts.* hanya fallback bila subtree AssociatedDevice benar-benar tidak tersedia.
+  // Jika AssociatedDevice sudah ada, daftar itu yang jadi sumber client WiFi aktif;
+  // Hosts bisa berisi lease lama/nonaktif yang membuat jumlah client menggelembung.
+  const wifiHosts = hasAssociatedDevices
+    ? []
+    : Object.values(hostMap)
+      .filter((host) => isWifiHost(host) && isActiveHost(host))
+      .sort((a, b) => a.idx - b.idx);
 
   wifiHosts.forEach((host) => {
     const mac = String(host.MACAddress || '-');
