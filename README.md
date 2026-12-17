@@ -66,7 +66,7 @@ Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Das
 <a id="kredit-atribusi"></a>
 ## 🙏 Kredit & Atribusi
 
-Project **Rust-ACS** ini dikembangkan oleh **Fajri Yandi**, sebagai **fork dan edit dari TR069-RUST** yang dibuat pertama kali oleh **Alijaya**:
+Project **Rust-ACS** ini dikembangkan oleh **[Fajri Yandi](https://fajriyandi.com/)**, sebagai **fork dan edit dari TR069-RUST** yang dibuat pertama kali oleh **Alijaya**:
 
 🔗 **Sumber asli:** [https://git.alijaya.com/alijayanet/TR069-RUST](https://git.alijaya.com/alijayanet/TR069-RUST)
 
@@ -375,5 +375,5 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 
 <div align="center">
 Dibangun dengan ⚡ <b>Rust + Tokio + Axum + SQLite</b> &nbsp;·&nbsp; UI <b>Vanilla JS/CSS</b> ter-embed dalam 1 binary<br>
-Dikembangkan oleh <b>Fajri Yandi</b> &nbsp;·&nbsp; Fork &amp; edit dari <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> oleh <b>Alijaya</b>
+Dikembangkan oleh <a href="https://fajriyandi.com/"><b>Fajri Yandi</b></a> &nbsp;·&nbsp; Fork &amp; edit dari <a href="https://git.alijaya.com/alijayanet/TR069-RUST">TR069-RUST</a> oleh <b>Alijaya</b>
 </div>
