@@ -1,6 +1,6 @@
 [package]
 name = "rust-acs"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "Rust-ACS / Core TR-069 CWMP ACS Server in Pure Rust with Indonesian ONT Profiles and GenieACS-Compatible NBI API"
 authors = ["Rust-ACS"]
