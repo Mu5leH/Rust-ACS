@@ -6,6 +6,8 @@
 
 **Server ACS TR-069 / CWMP Single-Binary Berbasis Rust — Pengganti GenieACS Super Ringan untuk ISP & RT/RW Net Indonesia**
 
+**Bahasa Indonesia** | [English](README.en.md)
+
 [![Backend](https://img.shields.io/badge/Backend-Rust%20(Tokio%20%2B%20Axum)-orange?style=flat-square)](#)
 [![Frontend](https://img.shields.io/badge/Frontend-Vanilla%20JS%20%2B%20CSS%20(Embedded)-f7df1e?style=flat-square)](#)
 [![Binary Size](https://img.shields.io/badge/Binary-~9%20MB-00f5b8?style=flat-square)](#)
