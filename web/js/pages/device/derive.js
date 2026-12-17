@@ -302,6 +302,39 @@ export function formatClientRate(raw) {
   return `${numeric} Mbps`;
 }
 
+function pickLeafValue(leaves, names) {
+  for (const name of names) {
+    const value = leaves[name];
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      return String(value).trim();
+    }
+  }
+  const lowerLeaves = {};
+  for (const [key, value] of Object.entries(leaves)) {
+    if (value === undefined || value === null || String(value).trim() === '') continue;
+    const lowerKey = key.toLowerCase();
+    if (lowerLeaves[lowerKey] === undefined) lowerLeaves[lowerKey] = String(value).trim();
+  }
+  for (const name of names) {
+    const value = lowerLeaves[name.toLowerCase()];
+    if (value !== undefined) return value;
+  }
+  return '';
+}
+
+function normalizeClientMode(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  const lower = text.toLowerCase();
+  if (lower.includes('ax')) return '11ax';
+  if (lower.includes('ac')) return '11ac';
+  if (lower.includes('n')) return '11n';
+  if (lower.includes('g')) return '11g';
+  if (lower.includes('b')) return '11b';
+  if (lower.includes('a')) return '11a';
+  return text;
+}
+
 export function getWifiSummary(params) {
   const wlanMap = {};
   const assocMap = {};
@@ -339,6 +372,13 @@ export function getWifiSummary(params) {
       band: getWlanBand(wlan.leaves, wlan.idx),
       enabled: isEnabled(wlan.leaves.Enable),
       ssid: wlan.leaves.SSID || '',
+      standard: pickLeafValue(wlan.leaves, [
+        'Standard',
+        'X_ZTE-COM_Standard',
+        'X_ZTE-COM_WLAN_Standard',
+        'X_ZTE-COM_WLAN_Mode',
+        'X_ZTE-COM_Mode',
+      ]),
     }))
     .sort((a, b) => a.idx - b.idx);
 
@@ -356,25 +396,7 @@ export function getWifiSummary(params) {
       const wlan = wlanByIdx[item.wlan];
       // Older ZTE (e.g., F660) uses different casing/vendor leaf names than
       // newer ZTE (F670L), so match names case-insensitively and accept aliases.
-      const pickLeaf = (names) => {
-        for (const name of names) {
-          const value = leaves[name];
-          if (value !== undefined && value !== null && String(value).trim() !== '') {
-            return String(value).trim();
-          }
-        }
-        const lowerLeaves = {};
-        for (const [key, value] of Object.entries(leaves)) {
-          if (value === undefined || value === null || String(value).trim() === '') continue;
-          const lowerKey = key.toLowerCase();
-          if (lowerLeaves[lowerKey] === undefined) lowerLeaves[lowerKey] = String(value).trim();
-        }
-        for (const name of names) {
-          const value = lowerLeaves[name.toLowerCase()];
-          if (value !== undefined) return value;
-        }
-        return '';
-      };
+      const pickLeaf = (names) => pickLeafValue(leaves, names);
 
       const mac = pickLeaf([
         'AssociatedDeviceMACAddress',
@@ -433,6 +455,24 @@ export function getWifiSummary(params) {
       const isConnected = auth === ''
         || auth === '1'
         || String(auth).toLowerCase() === 'true';
+      // F660 does not expose per-client ClientMode; fall back to the WLAN slot's
+      // Standard value (e.g. "b,g,n" -> 11n, "a,n,ac" -> 11ac).
+      const mode = pickLeaf([
+        'X_ZTE-COM_WLAN_ClientMode',
+        'X_ZTE-COM_WLAN_ClientStandard',
+        'X_ZTE-COM_ClientMode',
+        'X_ZTE-COM_ClientStandard',
+        'X_ZTE-COM_WLAN_Mode',
+        'X_ZTE-COM_WLAN_Standard',
+        'X_ZTE-COM_Mode',
+        'X_ZTE-COM_Standard',
+        'X_ZTE-COM_WIFI_Standard',
+        'X_ZTE-COM_WirelessStandard',
+        'AssociatedDeviceMode',
+        'AssociatedDeviceStandard',
+        'OperatingStandard',
+        'Standard',
+      ]) || (wlan ? wlan.standard : '');
       return {
         ...item,
         mac,
@@ -446,14 +486,7 @@ export function getWifiSummary(params) {
         rssi,
         snr,
         radio: radio || '2.4GHz',
-        mode: pickLeaf([
-          'X_ZTE-COM_WLAN_ClientMode',
-          'X_ZTE-COM_ClientMode',
-          'X_ZTE-COM_WLAN_Mode',
-          'X_ZTE-COM_Mode',
-          'AssociatedDeviceMode',
-          'OperatingStandard',
-        ]),
+        mode: normalizeClientMode(mode),
         rate: pickLeaf([
           'X_ZTE-COM_WLAN_ClientDataRate',
           'X_ZTE-COM_ClientDataRate',
