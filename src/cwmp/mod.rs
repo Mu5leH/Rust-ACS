@@ -84,6 +84,8 @@ pub fn resolve_superuser_params(
         ),
         _ => (
             &[
+                "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminName",
+                "InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName",
                 "InternetGatewayDevice.DeviceInfo.X_CT-COM_TeleComAccount.UserName",
                 "InternetGatewayDevice.DeviceInfo.X_CT-COM_TeleComAccount.Username",
                 "InternetGatewayDevice.DeviceInfo.X_CMCC_TeleComAccount.Username",
@@ -92,6 +94,8 @@ pub fn resolve_superuser_params(
                 "InternetGatewayDevice.User.1.Username",
             ],
             &[
+                "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminPassword",
+                "InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.Password",
                 "InternetGatewayDevice.DeviceInfo.X_CT-COM_TeleComAccount.Password",
                 "InternetGatewayDevice.DeviceInfo.X_CMCC_TeleComAccount.Password",
                 "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword",
@@ -145,12 +149,16 @@ pub fn resolve_regular_user_params(
         ),
         _ => (
             &[
+                "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserName",
+                "InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.UserName",
                 "InternetGatewayDevice.X_CT-COM_UserInfo.UserName",
                 "InternetGatewayDevice.X_CU_Function.Web.UserName",
                 "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName",
                 "InternetGatewayDevice.User.2.Username",
             ],
             &[
+                "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserPassword",
+                "InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.Password",
                 "InternetGatewayDevice.X_CU_Function.Web.UserPassword",
                 "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword",
                 "InternetGatewayDevice.User.2.Password",
@@ -826,7 +834,10 @@ pub async fn cwmp_handler(
                         }
                         if mods.contains(&"hosts") { list.push("InternetGatewayDevice.LANDevice.1.Hosts.".into()); }
                         if mods.contains(&"device_info") { list.push("InternetGatewayDevice.DeviceInfo.".into()); }
-                        if mods.contains(&"user") { list.push("InternetGatewayDevice.UserInterface.".into()); }
+                        if mods.contains(&"user") {
+                            list.push("InternetGatewayDevice.UserInterface.".into());
+                            list.push("InternetGatewayDevice.X_TDTC_UserInterface.".into());
+                        }
                     }
                     list
                 };

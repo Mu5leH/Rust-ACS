@@ -4,6 +4,11 @@ import { state } from '../../../core/state.js';
 import { t } from '../../../core/i18n.js';
 
 const KNOWN_USERS = [
+  [t('SuperAdmin User (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminName'],
+  [t('SuperAdmin Pass (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminPassword'],
+  [t('Admin Enable (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminEnable'],
+  [t('User Biasa (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserName'],
+  [t('Pass Biasa (Tenda)'), 'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserPassword'],
   [t('SuperAdmin User (ZTE)'), 'InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName'],
   [t('SuperAdmin Pass (ZTE)'), 'InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword'],
   [t('SuperAdmin User (CMCC)'), 'InternetGatewayDevice.DeviceInfo.X_CMCC_TeleComAccount.Username'],

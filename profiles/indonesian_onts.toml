@@ -526,10 +526,14 @@ uptime_paths = [
     "Device.DeviceInfo.UpTime",
 ]
 super_admin_user_paths = [
-    "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName",
+    "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminName",
     "InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName",
+    "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName",
+    "InternetGatewayDevice.DeviceInfo.X_CMCC_TeleComAccount.Username",
 ]
 super_admin_pass_paths = [
-    "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword",
+    "InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminPassword",
     "InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.Password",
+    "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword",
+    "InternetGatewayDevice.DeviceInfo.X_CMCC_TeleComAccount.Password",
 ]

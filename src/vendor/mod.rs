@@ -269,6 +269,7 @@ impl VendorEngine {
                 "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.".to_string(),
                 "InternetGatewayDevice.LANDevice.1.Hosts.".to_string(),
                 "InternetGatewayDevice.UserInterface.".to_string(),
+                "InternetGatewayDevice.X_TDTC_UserInterface.".to_string(),
             ]
         }
     }
