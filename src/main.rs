@@ -44,11 +44,11 @@ async fn main() -> anyhow::Result<()> {
     let profiles_dir = std::env::var("PROFILES_DIR").ok();
 
     let database = db::Db::open(&db_path)?;
-    let vendor_engine = vendor::VendorEngine::load(profiles_dir.as_deref());
+    let vendor_engine = vendor::VendorEngine::load(profiles_dir.as_deref(), Some(database.clone()));
 
     info!(
         "Loaded {} Indonesian ONT vendor profiles (DB: {})",
-        vendor_engine.profiles.len(),
+        vendor_engine.len(),
         db_path
     );
     if let Ok(s) = database.get_all_settings() {

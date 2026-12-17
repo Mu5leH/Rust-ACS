@@ -2,6 +2,11 @@ import { $, api, toast } from '../core/api.js';
 import { checkAuth } from '../core/auth.js';
 import { applyLogo, resetLogoVisual, syncBranding } from '../core/branding.js';
 import { refresh } from '../core/actions.js';
+import {
+  findVendorProfile,
+  populateVendorDialog,
+  readVendorDialog,
+} from '../core/vendor-ui.js';
 
 function fieldValue(selector, fallback = '') {
   const el = $(selector);
@@ -167,6 +172,46 @@ function setBulkResult(selector, text, kind = 'info') {
   el.className = 'result-text' + (kind === 'error' ? ' text-danger' : '');
 }
 
+function closeVendorDialog() {
+  const dialog = $('#vendorDialog');
+  if (!dialog) return;
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+function openVendorDialog(profileId = '') {
+  const dialog = $('#vendorDialog');
+  if (!dialog) return;
+
+  const profile = profileId ? findVendorProfile(profileId) : null;
+  if (profileId && !profile) {
+    toast('Profil vendor tidak ditemukan', 'error');
+    return;
+  }
+
+  dialog.dataset.editingId = profile?.id || '';
+  populateVendorDialog(profile);
+  dialog.onclick = (event) => {
+    if (event.target === dialog) closeVendorDialog();
+  };
+
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+
+  setTimeout(() => {
+    const target = profile ? $('#vf_name') : $('#vf_id');
+    if (target) {
+      target.focus();
+      if (typeof target.select === 'function') target.select();
+    }
+  }, 30);
+}
+
+function setVendorDialogError(message) {
+  const errorEl = $('#vendorDialogError');
+  if (errorEl) errorEl.textContent = message || '';
+}
+
 export const settingsActions = {
   'set-inform-interval': (el) => {
     const input = $('#s_inform_int');
@@ -214,6 +259,70 @@ export const settingsActions = {
       const active = panel.dataset.bulkPanel === role;
       panel.hidden = !active;
     });
+  },
+
+  'open-vendor-dialog': (el) => {
+    openVendorDialog(el.dataset.id || '');
+  },
+
+  'close-vendor-dialog': () => {
+    closeVendorDialog();
+  },
+
+  'save-vendor-profile': async () => {
+    const dialog = $('#vendorDialog');
+    const editingId = dialog?.dataset.editingId || '';
+    const payload = readVendorDialog();
+
+    if (!editingId && !payload.id) {
+      setVendorDialogError('ID profil vendor wajib diisi');
+      $('#vf_id')?.focus();
+      return;
+    }
+    if (!payload.name) {
+      setVendorDialogError('Nama profil vendor wajib diisi');
+      $('#vf_name')?.focus();
+      return;
+    }
+    if (editingId) payload.id = editingId;
+
+    setVendorDialogError('');
+    const result = await api(
+      editingId ? `/api/profiles/${encodeURIComponent(editingId)}` : '/api/profiles',
+      {
+        method: editingId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+
+    if (result.ok) {
+      closeVendorDialog();
+      toast(editingId
+        ? `Profil vendor "${result.profile?.name || payload.name}" diperbarui`
+        : `Profil vendor "${result.profile?.name || payload.name}" ditambahkan`);
+      await refresh();
+    } else {
+      setVendorDialogError(result.error || 'Gagal menyimpan profil vendor');
+    }
+  },
+
+  'delete-vendor-profile': async (el) => {
+    const id = el.dataset.id || '';
+    const name = el.dataset.name || id;
+    if (!id) return;
+    if (!confirm(`Hapus profil vendor "${name}" (${id})?\n\nPerangkat yang memakai profil ini akan kembali memakai pencocokan otomatis / profil generic.`)) {
+      return;
+    }
+
+    const result = await api(`/api/profiles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (result.ok) {
+      toast(`Profil vendor "${name}" dihapus`);
+      await refresh();
+    } else {
+      toast(result.error || 'Gagal menghapus profil vendor', 'error');
+    }
   },
 
   'upload-logo': async () => {

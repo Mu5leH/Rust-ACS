@@ -1,8 +1,12 @@
+use crate::db::Db;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
+use std::sync::{Arc, RwLock};
 
 const EMBEDDED_PROFILES: &str = include_str!("../../profiles/indonesian_onts.toml");
+const PROFILES_SETTING_KEY: &str = "vendor_profiles_json";
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ProfileFile {
@@ -67,19 +71,46 @@ pub struct NormalizedTelemetry {
     pub uptime_seconds: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct VendorEngine {
-    pub profiles: Vec<VendorProfile>,
+    profiles: Arc<RwLock<Vec<VendorProfile>>>,
+    db: Option<Db>,
+}
+
+impl fmt::Debug for VendorEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VendorEngine")
+            .field("profiles", &self.len())
+            .field("persistent", &self.db.is_some())
+            .finish()
+    }
 }
 
 impl VendorEngine {
-    pub fn load(profiles_dir: Option<&str>) -> Self {
+    pub fn load(profiles_dir: Option<&str>, db: Option<Db>) -> Self {
         let mut profiles = Vec::new();
-        if let Some(dir) = profiles_dir {
-            let p = Path::new(dir).join("indonesian_onts.toml");
-            if let Ok(content) = std::fs::read_to_string(&p) {
-                if let Ok(parsed) = toml::from_str::<ProfileFile>(&content) {
-                    profiles = parsed.profiles;
+
+        // Profil yang sudah diedit lewat UI disimpan di tabel settings agar tidak
+        // tertimpa file TOML bawaan saat upgrade/install ulang.
+        if let Some(database) = db.as_ref() {
+            if let Ok(settings) = database.get_all_settings() {
+                if let Some(raw) = settings.get(PROFILES_SETTING_KEY) {
+                    if let Ok(stored) = serde_json::from_str::<Vec<VendorProfile>>(raw) {
+                        if !stored.is_empty() {
+                            profiles = stored;
+                        }
+                    }
+                }
+            }
+        }
+
+        if profiles.is_empty() {
+            if let Some(dir) = profiles_dir {
+                let p = Path::new(dir).join("indonesian_onts.toml");
+                if let Ok(content) = std::fs::read_to_string(&p) {
+                    if let Ok(parsed) = toml::from_str::<ProfileFile>(&content) {
+                        profiles = parsed.profiles;
+                    }
                 }
             }
         }
@@ -88,44 +119,95 @@ impl VendorEngine {
                 toml::from_str(EMBEDDED_PROFILES).expect("Embedded indonesian_onts.toml invalid");
             profiles = parsed.profiles;
         }
-        Self { profiles }
+        Self {
+            profiles: Arc::new(RwLock::new(profiles)),
+            db,
+        }
     }
 
-    /// Match the best vendor profile using OUI, Manufacturer, and ModelName/ProductClass
-    pub fn detect_profile(&self, oui: &str, manufacturer: &str, model: &str) -> &VendorProfile {
-        let oui_up = oui.trim().to_uppercase();
-        let man_up = manufacturer.trim().to_uppercase();
-        let mod_up = model.trim().to_uppercase();
+    pub fn len(&self) -> usize {
+        self.profiles.read().map(|p| p.len()).unwrap_or(0)
+    }
 
-        // 1. Exact OUI match
-        for p in &self.profiles {
-            if p.match_ouis.iter().any(|o| o.to_uppercase() == oui_up && !oui_up.is_empty()) {
-                return p;
-            }
-        }
-        // 2. Manufacturer substring match
-        for p in &self.profiles {
-            if p.match_manufacturers
-                .iter()
-                .any(|m| !m.is_empty() && man_up.contains(&m.to_uppercase()))
-            {
-                return p;
-            }
-        }
-        // 3. Model substring match
-        for p in &self.profiles {
-            if p.match_models
-                .iter()
-                .any(|m| !m.is_empty() && mod_up.contains(&m.to_uppercase()))
-            {
-                return p;
-            }
-        }
-        // 4. Fallback to generic
+    pub fn list_profiles(&self) -> Vec<VendorProfile> {
         self.profiles
-            .iter()
-            .find(|p| p.id == "generic")
-            .unwrap_or(&self.profiles[0])
+            .read()
+            .map(|profiles| profiles.clone())
+            .unwrap_or_default()
+    }
+
+    fn persist_profiles(&self, profiles: &[VendorProfile]) -> Result<(), String> {
+        let Some(database) = self.db.as_ref() else {
+            return Ok(());
+        };
+        let raw = serde_json::to_string(profiles)
+            .map_err(|e| format!("Gagal serialisasi profil vendor: {e}"))?;
+        let mut items = HashMap::new();
+        items.insert(PROFILES_SETTING_KEY.to_string(), raw);
+        database
+            .save_settings(&items)
+            .map_err(|e| format!("Gagal menyimpan profil vendor ke database: {e}"))
+    }
+
+    pub fn create_profile(&self, profile: VendorProfile) -> Result<VendorProfile, String> {
+        let normalized = normalize_vendor_profile(profile)?;
+        let mut guard = self
+            .profiles
+            .write()
+            .map_err(|_| "Gagal mengunci daftar profil vendor".to_string())?;
+        if guard.iter().any(|p| p.id == normalized.id) {
+            return Err(format!("ID profil vendor '{}' sudah dipakai", normalized.id));
+        }
+        let mut next = guard.clone();
+        next.push(normalized.clone());
+        self.persist_profiles(&next)?;
+        *guard = next;
+        Ok(normalized)
+    }
+
+    pub fn update_profile(
+        &self,
+        existing_id: &str,
+        profile: VendorProfile,
+    ) -> Result<VendorProfile, String> {
+        let incoming_id = profile.id.trim();
+        if !incoming_id.is_empty() && incoming_id.to_lowercase() != existing_id {
+            return Err("ID profil vendor tidak dapat diubah".to_string());
+        }
+        let mut incoming = profile;
+        incoming.id = existing_id.to_string();
+        let normalized = normalize_vendor_profile(incoming)?;
+
+        let mut guard = self
+            .profiles
+            .write()
+            .map_err(|_| "Gagal mengunci daftar profil vendor".to_string())?;
+        let Some(pos) = guard.iter().position(|p| p.id == existing_id) else {
+            return Err(format!("Profil vendor '{}' tidak ditemukan", existing_id));
+        };
+        let mut next = guard.clone();
+        next[pos] = normalized.clone();
+        self.persist_profiles(&next)?;
+        *guard = next;
+        Ok(normalized)
+    }
+
+    pub fn delete_profile(&self, id: &str) -> Result<(), String> {
+        let mut guard = self
+            .profiles
+            .write()
+            .map_err(|_| "Gagal mengunci daftar profil vendor".to_string())?;
+        let Some(pos) = guard.iter().position(|p| p.id == id) else {
+            return Err(format!("Profil vendor '{}' tidak ditemukan", id));
+        };
+        if guard.len() <= 1 {
+            return Err("Minimal satu profil vendor harus tersisa".to_string());
+        }
+        let mut next = guard.clone();
+        next.remove(pos);
+        self.persist_profiles(&next)?;
+        *guard = next;
+        Ok(())
     }
 
     /// Build TR-069 partial subtree paths (trailing '.') so CPE returns all supported vendor params without 9005 Faults
@@ -161,9 +243,16 @@ impl VendorEngine {
         model: &str,
         params: &HashMap<String, String>,
     ) -> NormalizedTelemetry {
-        let profile = self.detect_profile(oui, manufacturer, model);
-        let generic = self
+        let profiles = self
             .profiles
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if profiles.is_empty() {
+            return NormalizedTelemetry::default();
+        }
+        let profile = detect_profile_in(&profiles, oui, manufacturer, model)
+            .unwrap_or(&profiles[0]);
+        let generic = profiles
             .iter()
             .find(|p| p.id == "generic")
             .unwrap_or(profile);
@@ -353,6 +442,99 @@ impl VendorEngine {
             uptime_seconds,
         }
     }
+}
+
+fn detect_profile_in<'a>(
+    profiles: &'a [VendorProfile],
+    oui: &str,
+    manufacturer: &str,
+    model: &str,
+) -> Option<&'a VendorProfile> {
+    let oui_up = oui.trim().to_uppercase();
+    let man_up = manufacturer.trim().to_uppercase();
+    let mod_up = model.trim().to_uppercase();
+
+    // 1. Exact OUI match
+    for p in profiles {
+        if p.match_ouis
+            .iter()
+            .any(|o| !oui_up.is_empty() && o.to_uppercase() == oui_up)
+        {
+            return Some(p);
+        }
+    }
+    // 2. Manufacturer substring match
+    for p in profiles {
+        if p.match_manufacturers
+            .iter()
+            .any(|m| !m.is_empty() && man_up.contains(&m.to_uppercase()))
+        {
+            return Some(p);
+        }
+    }
+    // 3. Model substring match
+    for p in profiles {
+        if p.match_models
+            .iter()
+            .any(|m| !m.is_empty() && mod_up.contains(&m.to_uppercase()))
+        {
+            return Some(p);
+        }
+    }
+    // 4. Fallback to generic
+    profiles
+        .iter()
+        .find(|p| p.id == "generic")
+        .or_else(|| profiles.first())
+}
+
+fn clean_list(items: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        let cleaned = item.trim();
+        if !cleaned.is_empty() && !out.iter().any(|existing: &String| existing == cleaned) {
+            out.push(cleaned.to_string());
+        }
+    }
+    out
+}
+
+fn normalize_vendor_profile(mut profile: VendorProfile) -> Result<VendorProfile, String> {
+    profile.id = profile.id.trim().to_lowercase();
+    profile.name = profile.name.trim().to_string();
+
+    if profile.id.is_empty() {
+        return Err("ID profil vendor wajib diisi".to_string());
+    }
+    if !profile
+        .id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("ID profil hanya boleh berisi huruf, angka, '-' atau '_'".to_string());
+    }
+    if profile.name.is_empty() {
+        return Err("Nama profil vendor wajib diisi".to_string());
+    }
+
+    profile.match_manufacturers = clean_list(profile.match_manufacturers);
+    profile.match_models = clean_list(profile.match_models);
+    profile.match_ouis = clean_list(profile.match_ouis);
+    profile.rx_power_paths = clean_list(profile.rx_power_paths);
+    profile.tx_power_paths = clean_list(profile.tx_power_paths);
+    profile.temperature_paths = clean_list(profile.temperature_paths);
+    profile.pon_mode_paths = clean_list(profile.pon_mode_paths);
+    profile.wlan_ssid_paths = clean_list(profile.wlan_ssid_paths);
+    profile.wlan_password_paths = clean_list(profile.wlan_password_paths);
+    profile.pppoe_user_paths = clean_list(profile.pppoe_user_paths);
+    profile.pppoe_pass_paths = clean_list(profile.pppoe_pass_paths);
+    profile.pppoe_ip_paths = clean_list(profile.pppoe_ip_paths);
+    profile.vlan_paths = clean_list(profile.vlan_paths);
+    profile.active_devices_paths = clean_list(profile.active_devices_paths);
+    profile.uptime_paths = clean_list(profile.uptime_paths);
+    profile.super_admin_user_paths = clean_list(profile.super_admin_user_paths);
+    profile.super_admin_pass_paths = clean_list(profile.super_admin_pass_paths);
+    Ok(profile)
 }
 
 /// Normalize optical RX/TX power across ZTE, Huawei, FiberHome, Nokia, CIOT, ZICG, RTEG units into dBm

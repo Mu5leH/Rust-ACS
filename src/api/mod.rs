@@ -1,14 +1,14 @@
 use crate::cwmp;
 use crate::db::{Db, DeviceListQuery};
 use crate::integrations::importer;
-use crate::vendor::VendorEngine;
+use crate::vendor::{VendorEngine, VendorProfile};
 use axum::{
     body::Bytes,
     extract::{ConnectInfo, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::IntoResponse,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use rust_embed::RustEmbed;
@@ -165,7 +165,11 @@ pub fn admin_router(state: ApiState) -> Router {
         .route("/api/logo", get(get_logo).delete(delete_logo))
         .route("/api/upload-logo", post(upload_logo))
         .route("/api/stats", get(get_stats))
-        .route("/api/profiles", get(list_profiles))
+        .route("/api/profiles", get(list_profiles).post(create_profile))
+        .route(
+            "/api/profiles/{id}",
+            put(update_profile).delete(delete_profile),
+        )
         .route("/api/devices", get(list_devices))
         .route("/api/devices/bulk-delete", post(bulk_delete_devices))
         .route("/api/devices/bulk-superuser", post(bulk_set_superuser))
@@ -269,7 +273,56 @@ async fn get_stats(State(st): State<ApiState>) -> impl IntoResponse {
 }
 
 async fn list_profiles(State(st): State<ApiState>) -> impl IntoResponse {
-    Json(st.vendor.profiles.clone())
+    Json(st.vendor.list_profiles())
+}
+
+async fn create_profile(
+    State(st): State<ApiState>,
+    Json(profile): Json<VendorProfile>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match st.vendor.create_profile(profile) {
+        Ok(profile) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "profile": profile })),
+        ),
+        Err(error) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": error })),
+        ),
+    }
+}
+
+async fn update_profile(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(profile): Json<VendorProfile>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match st.vendor.update_profile(&id, profile) {
+        Ok(profile) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "profile": profile })),
+        ),
+        Err(error) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": error })),
+        ),
+    }
+}
+
+async fn delete_profile(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match st.vendor.delete_profile(&id) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true })),
+        ),
+        Err(error) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": error })),
+        ),
+    }
 }
 
 async fn list_devices(

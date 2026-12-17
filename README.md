@@ -165,7 +165,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Login admin**: wajib login aktif default, ganti password.
 - **Keamanan login**: rate limit **maks 5 percobaan gagal**, lockout **15 menit**; mengganti username/password admin langsung **mematikan semua sesi lama**.
 - **Bulk provisioning tanpa script**: ubah URL ACS massal, ganti SuperUser Web GUI massal, atur Periodic Inform global, Auto-Set NTP.
-- **Vendor Profiles** bawaan untuk ZTE, Huawei, FiberHome, Nokia, CIOT/ZICG/RTEG/CMCC, VSOL, CDATA, Raisecom, BDCOM, Tenda, TP-Link, Netlink, Hioso, dll.
+- **Vendor Profiles** bawaan untuk ZTE, Huawei, FiberHome, Nokia, CIOT/ZICG/RTEG/CMCC, VSOL, CDATA, Raisecom, BDCOM, Tenda, TP-Link, Netlink, Hioso, dll. Profil bisa **ditambah, diedit, dan dihapus** dari **Pengaturan → Vendor** atau halaman **Profil Vendor**; perubahan disimpan di database sehingga tidak tertimpa saat update/install ulang.
 
 <a id="fitur-database"></a>
 ### 5. Database & Performa
