@@ -56,24 +56,75 @@ export async function renderDashboard(view) {
 
       <section class="overview-strip" aria-label="${t('Statistik utama')}">
         <div class="overview-cell">
-          <span class="overview-label">${t('Total perangkat')}</span>
-          <strong class="overview-value">${esc(stats.total_devices)}</strong>
+          <a
+            class="overview-cell-hit"
+            href="/devices"
+            data-action="open-overview"
+            data-page="devices"
+            data-filter="all"
+            aria-label="${t('Lihat perangkat')}"
+            title="${t('Lihat perangkat')}">
+            <span class="overview-label">${t('Total perangkat')}</span>
+            <strong class="overview-value">${esc(stats.total_devices)}</strong>
+          </a>
           <span class="overview-note">${t('{count} vendor terdeteksi', { count: vendorCount })}</span>
         </div>
         <div class="overview-cell">
-          <span class="overview-label">${t('Sedang online')}</span>
-          <strong class="overview-value text-accent">${esc(stats.online_devices)}</strong>
-          <span class="overview-note">${t('{count} offline lebih dari 10 menit', { count: esc(stats.offline_devices) })}</span>
+          <a
+            class="overview-cell-hit"
+            href="/devices?filter=online"
+            data-action="open-overview"
+            data-page="devices"
+            data-filter="online"
+            aria-label="${t('Lihat perangkat')} · ${t('Online')}"
+            title="${t('Lihat perangkat')} · ${t('Online')}">
+            <span class="overview-label">${t('Sedang online')}</span>
+            <strong class="overview-value text-accent">${esc(stats.online_devices)}</strong>
+          </a>
+          <a
+            class="overview-note overview-note-link"
+            href="/devices?filter=offline"
+            data-action="open-overview"
+            data-page="devices"
+            data-filter="offline"
+            title="${t('Lihat perangkat')} · ${t('Offline')}">
+            ${t('{count} offline lebih dari 10 menit', { count: esc(stats.offline_devices) })}
+          </a>
         </div>
         <div class="overview-cell">
-          <span class="overview-label">${t('Redaman kritis')}</span>
-          <strong class="overview-value text-danger">${esc(stats.high_rx_devices)}</strong>
+          <a
+            class="overview-cell-hit"
+            href="/devices?filter=crit"
+            data-action="open-overview"
+            data-page="devices"
+            data-filter="crit"
+            aria-label="${t('Lihat perangkat')} · ${t('Redaman kritis')}"
+            title="${t('Lihat perangkat')} · ${t('Redaman kritis')}">
+            <span class="overview-label">${t('Redaman kritis')}</span>
+            <strong class="overview-value text-danger">${esc(stats.high_rx_devices)}</strong>
+          </a>
           <span class="overview-note">${t('Ambang &le; {value} dBm', { value: esc(thr(thresholds.alarm)) })}</span>
         </div>
         <div class="overview-cell">
-          <span class="overview-label">${t('Antrean tugas')}</span>
-          <strong class="overview-value">${esc(stats.pending_tasks)}</strong>
-          <span class="overview-note">${t('{count} fault tercatat', { count: esc(stats.total_faults) })}</span>
+          <a
+            class="overview-cell-hit"
+            href="/acs?tab=tasks"
+            data-action="open-overview"
+            data-page="acs"
+            data-tab="tasks"
+            aria-label="${t('Antrean tugas')}"
+            title="${t('Antrean tugas')}">
+            <span class="overview-label">${t('Antrean tugas')}</span>
+            <strong class="overview-value">${esc(stats.pending_tasks)}</strong>
+          </a>
+          <a
+            class="overview-note overview-note-link"
+            href="/faults"
+            data-action="open-overview"
+            data-page="faults"
+            title="${t('Riwayat fault')}">
+            ${t('{count} fault tercatat', { count: esc(stats.total_faults) })}
+          </a>
         </div>
       </section>
 

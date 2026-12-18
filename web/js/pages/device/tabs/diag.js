@@ -10,6 +10,8 @@ export function renderDiagTab({ device, pmap, editCell }) {
   const rootPrefix = device.data_model === 'TR-181' ? 'Device.' : 'InternetGatewayDevice.';
   const ntpStatus = pmap[timePath + '.Status'] || '';
   const ntpSynced = ntpStatus.toLowerCase() === 'synchronized';
+  const savedCount = parseInt(pmap[pingPath + '.NumberOfRepetitions'] || '4', 10);
+  const pingCount = Number.isFinite(savedCount) ? Math.min(100, Math.max(1, savedCount)) : 4;
 
   return `
     <div class="subpanel">
@@ -24,9 +26,9 @@ export function renderDiagTab({ device, pmap, editCell }) {
           id="pg_cnt"
           class="input-narrow"
           type="number"
-          value="4"
+          value="${pingCount}"
           min="1"
-          max="10"
+          max="100"
           aria-label="${t('Jumlah ping')}">
         <button type="button" class="btn btn-sm" data-action="run-ping" data-id="${esc(device.id)}">
           ${icon('play', 'icon-sm')} ${t('Jalankan ping')}

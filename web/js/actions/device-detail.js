@@ -9,8 +9,10 @@ function refreshIfDetail(delay) {
   }, delay);
 }
 
-function watchPingDiagnostics(id) {
+function watchPingDiagnostics(id, taskId, count = 4) {
   let attempts = 0;
+  let taskProcessed = !taskId;
+  const maxAttempts = Math.max(15, count + 15);
 
   const poll = async () => {
     if (state.page !== 'detail' || state.deviceId !== id) return;
@@ -20,9 +22,28 @@ function watchPingDiagnostics(id) {
       const response = await api(`/api/devices/${encodeURIComponent(id)}`);
       const device = response.device;
       const params = response.parameters || [];
+      const tasks = response.tasks || [];
       const prefix = device?.data_model === 'TR-181'
         ? 'Device.IP.Diagnostics.IPPing'
         : 'InternetGatewayDevice.IPPingDiagnostics';
+
+      // Wait for the SetParameterValues task to be processed first so an old
+      // "Complete" result from a previous ping is not mistaken for the new run.
+      if (!taskProcessed) {
+        const task = tasks.find((item) => item.id === taskId);
+        if (!task || task.status === 'pending' || task.status === 'running') {
+          if (attempts < maxAttempts) setTimeout(poll, 2000);
+          else refreshIfDetail(0);
+          return;
+        }
+        taskProcessed = true;
+        if (task.status === 'failed' || (task.result || '').startsWith('Skipped')) {
+          await refresh();
+          toast(task.result || t('Ping gagal'), 'error');
+          return;
+        }
+      }
+
       const diagnosticsState = params.find((p) => p.path === `${prefix}.DiagnosticsState`)?.value || '';
 
       if (diagnosticsState && diagnosticsState.toLowerCase() !== 'requested') {
@@ -40,7 +61,7 @@ function watchPingDiagnostics(id) {
       console.error(error);
     }
 
-    if (attempts < 15) {
+    if (attempts < maxAttempts) {
       setTimeout(poll, 2000);
     } else {
       refreshIfDetail(0);
@@ -508,7 +529,8 @@ export const deviceDetailActions = {
   'run-ping': async (el) => {
     const id = el.dataset.id;
     const host = ($('#pg_host').value || '8.8.8.8').trim();
-    const count = parseInt($('#pg_cnt').value || '4', 10);
+    const rawCount = parseInt($('#pg_cnt').value || '4', 10);
+    const count = Number.isFinite(rawCount) ? Math.min(100, Math.max(1, rawCount)) : 4;
     toast(t('Menjalankan ping ke {host} dari ONT...', { host }));
 
     const result = await api(`/api/devices/${encodeURIComponent(id)}/ping`, {
@@ -518,7 +540,7 @@ export const deviceDetailActions = {
 
     if (result.ok) {
       toast(t('Ping dikirim ({summon}). Menunggu hasil diagnostik...', { summon: result.summon || 'OK' }));
-      watchPingDiagnostics(id);
+      watchPingDiagnostics(id, result.task_id, count);
     } else {
       toast(result.error || t('Ping gagal'), 'error');
     }

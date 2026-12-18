@@ -9,10 +9,10 @@ SERVICE_NAME="rust-acs"
 CWMP_PORT="${CWMP_PORT:-7547}"
 NBI_PORT="${NBI_PORT:-7557}"
 ADMIN_PORT="${ADMIN_PORT:-15100}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 TMP_DIR="$(mktemp -d)"
 
-log() { echo "[install] $*"; }
+log() { echo "[install] $*" >&2; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 cleanup() {
@@ -61,6 +61,17 @@ binary_matches_arch() {
   fi
   if [ -z "$info" ] && command -v file >/dev/null 2>&1; then
     info="$(file -b "$bin" 2>/dev/null || true)"
+  fi
+  if [ -z "$info" ] && command -v od >/dev/null 2>&1; then
+    local bytes=""
+    bytes="$(od -An -tx1 -N 20 "$bin" 2>/dev/null | tr -s '[:space:]' ' ' || true)"
+    set -- $bytes
+    if [ "${1:-}${2:-}${3:-}${4:-}" = "7f454c46" ]; then
+      case "${19:-}${20:-}" in
+        3e00) info="X86-64" ;;
+        b700) info="AArch64" ;;
+      esac
+    fi
   fi
 
   if [ -z "$info" ]; then
@@ -168,7 +179,6 @@ find_local_binary() {
       log "Binary $built lebih lama dari source terbaru; akan build ulang dari source." >&2
       return 2
     elif check_candidate "$built"; then
-      echo "$built"
       return 0
     fi
   fi
@@ -278,7 +288,7 @@ download_prebuilt() {
   fi
 
   if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-    install_build_prereqs
+    install_build_prereqs >&2
   fi
 
   local url

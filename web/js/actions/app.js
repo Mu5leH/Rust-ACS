@@ -23,6 +23,26 @@ export const appActions = {
     await refresh();
   },
 
+  'open-overview': async (el) => {
+    const page = el.dataset.page || 'dashboard';
+    state.page = page;
+    state.deviceId = null;
+
+    if (page === 'devices') {
+      state.devSearch = '';
+      state.devFilter = el.dataset.filter || 'all';
+      state.devPage = 1;
+    } else if (page === 'acs') {
+      state.acsTab = el.dataset.tab || 'vparams';
+      state.acsTaskPage = 1;
+    } else if (page === 'faults') {
+      state.faultPage = 1;
+    }
+
+    setSidebar(false);
+    await refresh();
+  },
+
   'toggle-sidebar': () => {
     setSidebar(!document.body.classList.contains('sidebar-open'));
   },

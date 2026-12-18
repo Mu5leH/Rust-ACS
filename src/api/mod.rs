@@ -1389,7 +1389,7 @@ async fn ping_diag_device(
     if host.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": "Host tujuan ping wajib diisi" })));
     }
-    let count = req.count.unwrap_or(4).clamp(1, 10);
+    let count = req.count.unwrap_or(4).clamp(1, 100);
     let prefix = if dev.data_model == "TR-181" { "Device.IP.Diagnostics.IPPing" } else { "InternetGatewayDevice.IPPingDiagnostics" };
     let updates = vec![
         serde_json::json!({ "name": format!("{}.Host", prefix), "value": host, "type": "xsd:string" }),
