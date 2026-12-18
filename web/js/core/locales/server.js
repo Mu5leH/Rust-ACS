@@ -1,6 +1,24 @@
 export const en = {
   // Server-provided API error and status messages
   'Unauthorized — silakan login terlebih dahulu': 'Unauthorized — please sign in first',
+  'Akses ditolak — hanya admin yang dapat mengakses fitur ini':
+    'Access denied — only admins can access this feature',
+  'Akses ditolak — role viewer hanya dapat melihat data':
+    'Access denied — the viewer role can only view data',
+  'Username wajib diisi (maksimal 32 karakter)':
+    'Username is required (maximum 32 characters)',
+  "Username hanya boleh berisi huruf, angka, titik, '-' atau '_'":
+    "Username may only contain letters, numbers, dots, '-' or '_'",
+  'Role tidak valid (admin, operator, viewer)':
+    'Invalid role (admin, operator, viewer)',
+  'Password minimal 4 karakter': 'Password must be at least 4 characters',
+  'Password maksimal 128 karakter': 'Password must not exceed 128 characters',
+  'Username sudah dipakai': 'Username is already in use',
+  'Akun tidak ditemukan': 'Account not found',
+  'Tidak dapat menonaktifkan atau menurunkan role akun sendiri':
+    'You cannot disable or demote your own account',
+  'Minimal harus ada satu admin aktif': 'At least one active admin is required',
+  'Tidak dapat menghapus akun sendiri': 'You cannot delete your own account',
   'Terlalu banyak percobaan login yang gagal. Login dikunci sementara selama 15 menit.':
     'Too many failed login attempts. Login is temporarily locked for 15 minutes.',
   'Username atau password salah': 'Incorrect username or password',

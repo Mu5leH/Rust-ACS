@@ -9,6 +9,9 @@ export function renderSecurityAuthSection(settings) {
   const nbiPass = settings.nbi_auth_pass || 'acs123';
   const cwmpUser = settings.cwmp_auth_user || 'acs';
   const cwmpPass = settings.cwmp_auth_pass || 'acs123';
+  const rateRaw = settings.cwmp_rate_limit_per_device_per_min ?? '1200';
+  const rateLimit = /^\d+$/.test(String(rateRaw).trim()) ? String(rateRaw).trim() : '1200';
+  const rateOn = Number(rateLimit) > 0;
 
   return `
     <section class="panel settings-span-12">
@@ -69,6 +72,20 @@ export function renderSecurityAuthSection(settings) {
               </div>
             </div>
             <p class="field-hint">${t('Jika aktif, ONT wajib mengirim Basic Auth saat mengakses ACS URL. Sesuaikan kredensial ACS di ONT setelah mengubah pengaturan ini.')}</p>
+          </div>
+        </div>
+
+        <div class="settings-block mt-12">
+          <div class="row-between mb-8">
+            <span class="section-label mb-0">${t('Rate limit request CWMP')}</span>
+            <span class="tag ${rateOn ? 'tag-on' : 'tag-warn'}">${rateOn ? t('Aktif') : t('Nonaktif')}</span>
+          </div>
+          <div class="field mb-8">
+            <label for="s_cwmp_rate_limit">${t('Batas request per device/menit')}</label>
+            <input id="s_cwmp_rate_limit" class="mono" type="number" min="0" step="1" value="${esc(rateLimit)}">
+            <p class="field-hint">
+              ${t('Dihitung per device/session, bukan per IP — aman untuk banyak ONT di belakang NAT yang sama. Isi 0 untuk menonaktifkan rate limit. Default 1200 request/menit per device.')}
+            </p>
           </div>
         </div>
 

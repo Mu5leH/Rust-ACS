@@ -1,20 +1,211 @@
+pub mod files;
+pub mod paths;
+pub mod provision;
 pub mod xml;
 
 use crate::db::{Db, DeviceRecord};
 use crate::vendor::VendorEngine;
 use axum::{
-    extract::State,
+    body::{Body, Bytes},
+    extract::{ConnectInfo, Path, State},
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use base64::Engine as _;
 use reqwest::header::WWW_AUTHENTICATE;
 use sha2::{Digest, Sha256};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tracing::{info, warn};
 
 static GLOBAL_CR_CREDS: OnceLock<RwLock<(String, String)>> = OnceLock::new();
+static SUMMON_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+#[derive(Default)]
+struct SummonGate {
+    in_flight: bool,
+    cooldown_until: Option<Instant>,
+}
+
+static SUMMON_GATES: OnceLock<Mutex<HashMap<String, SummonGate>>> = OnceLock::new();
+
+#[derive(Default)]
+struct CwmpRateWindow {
+    window_start: Option<Instant>,
+    count: u32,
+}
+
+static CWMP_RATE_WINDOWS: OnceLock<Mutex<HashMap<String, CwmpRateWindow>>> = OnceLock::new();
+
+const CWMP_RATE_LIMIT_SETTING: &str = "cwmp_rate_limit_per_device_per_min";
+
+fn cwmp_rate_limit_per_min(settings: &HashMap<String, String>) -> u32 {
+    settings
+        .get(CWMP_RATE_LIMIT_SETTING)
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .or_else(|| {
+            std::env::var("CWMP_RATE_LIMIT_PER_MIN")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+        })
+        .map(|v| v.min(1_000_000))
+        .unwrap_or(1200)
+}
+
+fn cwmp_rate_key(
+    msg: &xml::CwmpMessage,
+    state: &CwmpState,
+    headers: &HeaderMap,
+    existing_sid: Option<&str>,
+    peer_ip: IpAddr,
+) -> String {
+    if let xml::CwmpMessage::Inform(inf) = msg {
+        return format!("device:{}", device_id_from_inform(inf));
+    }
+    if let Some(sid) = existing_sid {
+        if let Some(device_id) = state.session_device(sid) {
+            return format!("device:{}", device_id);
+        }
+        return format!("session:{}", sid);
+    }
+    if let Some(sid) = extract_sid(headers) {
+        return format!("session:{}", sid);
+    }
+    format!("ip:{}", peer_ip)
+}
+
+fn cwmp_rate_check(settings: &HashMap<String, String>, key: &str) -> Result<(), u64> {
+    let limit = cwmp_rate_limit_per_min(settings);
+    if limit == 0 {
+        return Ok(());
+    }
+    let now = Instant::now();
+    let mut windows = CWMP_RATE_WINDOWS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if windows.len() > 8192 {
+        windows.retain(|_, w| {
+            w.window_start
+                .map(|t| now.duration_since(t).as_secs() < 60)
+                .unwrap_or(false)
+        });
+    }
+    let w = windows.entry(key.to_string()).or_default();
+    let expired = w
+        .window_start
+        .map(|t| now.duration_since(t).as_secs() >= 60)
+        .unwrap_or(true);
+    if expired {
+        w.window_start = Some(now);
+        w.count = 0;
+    }
+    w.count = w.count.saturating_add(1);
+    if w.count > limit {
+        let retry = w
+            .window_start
+            .map(|t| 60u64.saturating_sub(now.duration_since(t).as_secs()))
+            .unwrap_or(60)
+            .max(1);
+        return Err(retry);
+    }
+    Ok(())
+}
+
+struct CwmpAuditGuard {
+    db: Db,
+    device_id: String,
+    method: &'static str,
+    started: Instant,
+    outcome: String,
+}
+
+impl CwmpAuditGuard {
+    fn new(db: Db, device_id: String, method: &'static str) -> Self {
+        Self {
+            db,
+            device_id,
+            method,
+            started: Instant::now(),
+            outcome: "ok".to_string(),
+        }
+    }
+
+    fn set_outcome(&mut self, outcome: impl Into<String>) {
+        self.outcome = outcome.into();
+    }
+}
+
+impl Drop for CwmpAuditGuard {
+    fn drop(&mut self) {
+        let duration_ms = self.started.elapsed().as_millis().min(i64::MAX as u128) as i64;
+        let _ = self.db.record_cwmp_request(
+            &self.device_id,
+            self.method,
+            &self.outcome,
+            duration_ms,
+        );
+    }
+}
+
+fn cwmp_message_label(msg: &xml::CwmpMessage) -> &'static str {
+    match msg {
+        xml::CwmpMessage::Empty => "Empty",
+        xml::CwmpMessage::Malformed { .. } => "Malformed",
+        xml::CwmpMessage::Inform(_) => "Inform",
+        xml::CwmpMessage::GetParameterValuesResponse { .. } => "GetParameterValuesResponse",
+        xml::CwmpMessage::GetParameterNamesResponse { .. } => "GetParameterNamesResponse",
+        xml::CwmpMessage::GetParameterAttributesResponse { .. } => {
+            "GetParameterAttributesResponse"
+        }
+        xml::CwmpMessage::GetRPCMethodsResponse { .. } => "GetRPCMethodsResponse",
+        xml::CwmpMessage::ScheduleInformResponse { .. } => "ScheduleInformResponse",
+        xml::CwmpMessage::SetParameterValuesResponse { .. } => "SetParameterValuesResponse",
+        xml::CwmpMessage::SetParameterAttributesResponse { .. } => {
+            "SetParameterAttributesResponse"
+        }
+        xml::CwmpMessage::TransferComplete { .. } => "TransferComplete",
+        xml::CwmpMessage::RebootResponse { .. } => "RebootResponse",
+        xml::CwmpMessage::AddObjectResponse { .. } => "AddObjectResponse",
+        xml::CwmpMessage::DeleteObjectResponse { .. } => "DeleteObjectResponse",
+        xml::CwmpMessage::DownloadResponse { .. } => "DownloadResponse",
+        xml::CwmpMessage::ScheduleDownloadResponse { .. } => "ScheduleDownloadResponse",
+        xml::CwmpMessage::CancelTransferResponse { .. } => "CancelTransferResponse",
+        xml::CwmpMessage::FactoryResetResponse { .. } => "FactoryResetResponse",
+        xml::CwmpMessage::Fault { .. } => "Fault",
+        xml::CwmpMessage::Unknown { .. } => "Unknown",
+    }
+}
+
+fn summon_cooldown_secs() -> u64 {
+    std::env::var("CWMP_SUMMON_COOLDOWN_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(|v: u64| v.min(600))
+        .unwrap_or(30)
+}
+
+fn summon_http_client() -> &'static reqwest::Client {
+    SUMMON_CLIENT.get_or_init(|| {
+        let timeout_secs: u64 = std::env::var("CWMP_SUMMON_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|v| *v >= 1)
+            .unwrap_or(7);
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(timeout_secs))
+            .danger_accept_invalid_certs(true)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(8)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 pub fn set_global_cr_creds(user: &str, pass: &str) {
     let lock = GLOBAL_CR_CREDS.get_or_init(|| RwLock::new(("acs".into(), "acs123".into())));
@@ -40,6 +231,8 @@ pub struct CwmpSession {
     pub active_task_payload: Option<serde_json::Value>,
     pub data_model: String,
     pub vendor_profile: String,
+    pub last_seen: Instant,
+    pub peer_ip: Option<IpAddr>,
 }
 
 fn unsupported_key(device_id: &str) -> String {
@@ -64,13 +257,13 @@ pub fn resolve_superuser_params(
     username: &str,
     password: &str,
 ) -> Vec<serde_json::Value> {
-    let pick = |cands: &[&str]| -> String {
+    let pick = |cands: &[&str]| -> Option<String> {
         for &c in cands {
             if pmap.contains_key(c) {
-                return c.to_string();
+                return Some(c.to_string());
             }
         }
-        cands[0].to_string()
+        None
     };
 
     let (u_cands, p_cands): (&[&str], &[&str]) = match vendor_profile {
@@ -107,18 +300,22 @@ pub fn resolve_superuser_params(
 
     let mut updates = Vec::new();
     if !username.is_empty() {
-        updates.push(serde_json::json!({
-            "name": pick(u_cands),
-            "value": username,
-            "type": "xsd:string"
-        }));
+        if let Some(path) = pick(u_cands) {
+            updates.push(serde_json::json!({
+                "name": path,
+                "value": username,
+                "type": "xsd:string"
+            }));
+        }
     }
     if !password.is_empty() {
-        updates.push(serde_json::json!({
-            "name": pick(p_cands),
-            "value": password,
-            "type": "xsd:string"
-        }));
+        if let Some(path) = pick(p_cands) {
+            updates.push(serde_json::json!({
+                "name": path,
+                "value": password,
+                "type": "xsd:string"
+            }));
+        }
     }
     updates
 }
@@ -129,13 +326,13 @@ pub fn resolve_regular_user_params(
     username: &str,
     password: &str,
 ) -> Vec<serde_json::Value> {
-    let pick = |cands: &[&str]| -> String {
+    let pick = |cands: &[&str]| -> Option<String> {
         for &c in cands {
             if pmap.contains_key(c) {
-                return c.to_string();
+                return Some(c.to_string());
             }
         }
-        cands[0].to_string()
+        None
     };
 
     let (u_cands, p_cands): (&[&str], &[&str]) = match vendor_profile {
@@ -168,18 +365,22 @@ pub fn resolve_regular_user_params(
 
     let mut updates = Vec::new();
     if !username.is_empty() {
-        updates.push(serde_json::json!({
-            "name": pick(u_cands),
-            "value": username,
-            "type": "xsd:string"
-        }));
+        if let Some(path) = pick(u_cands) {
+            updates.push(serde_json::json!({
+                "name": path,
+                "value": username,
+                "type": "xsd:string"
+            }));
+        }
     }
     if !password.is_empty() {
-        updates.push(serde_json::json!({
-            "name": pick(p_cands),
-            "value": password,
-            "type": "xsd:string"
-        }));
+        if let Some(path) = pick(p_cands) {
+            updates.push(serde_json::json!({
+                "name": path,
+                "value": password,
+                "type": "xsd:string"
+            }));
+        }
     }
     updates
 }
@@ -219,6 +420,164 @@ pub fn resolve_wan_user_params(
         }));
     }
     updates
+}
+
+fn event_is_boot(ev: &str) -> bool {
+    let t = ev.trim().to_ascii_uppercase();
+    t.starts_with("1 ") || t.contains("REBOOT")
+}
+
+fn append_inform_event_history(db: &Db, device_id: &str, events: &[String]) {
+    if events.is_empty() {
+        return;
+    }
+    let key = format!("inform_event_history::{}", device_id);
+    let mut history: Vec<serde_json::Value> = db
+        .get_all_settings()
+        .ok()
+        .and_then(|m| m.get(&key).cloned())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    history.push(serde_json::json!({
+        "time": crate::db::now_rfc3339(),
+        "events": events
+    }));
+    if history.len() > 50 {
+        let drain = history.len() - 50;
+        history.drain(0..drain);
+    }
+    let mut items = HashMap::new();
+    items.insert(
+        key,
+        serde_json::to_string(&history).unwrap_or_else(|_| "[]".to_string()),
+    );
+    let _ = db.save_settings(&items);
+}
+
+fn complete_latest_waiting_transfer(db: &Db, device_id: &str) -> Option<String> {
+    let tasks = db.list_tasks(Some(device_id)).ok()?;
+    for task in tasks {
+        if (task.task_type == "download" || task.task_type == "schedule_download")
+            && task.status == "waiting_transfer"
+        {
+            let result =
+                "TransferComplete event (7 TRANSFER COMPLETE) diterima pada Inform";
+            db.record_task_result(&task.id, "done", result).ok()?;
+            return Some(task.id);
+        }
+    }
+    None
+}
+
+fn rpc_methods_key(device_id: &str) -> String {
+    format!("rpc_methods::{}", device_id)
+}
+
+fn save_rpc_methods(db: &Db, device_id: &str, methods: &[String]) {
+    let mut items = HashMap::new();
+    items.insert(
+        rpc_methods_key(device_id),
+        serde_json::to_string(methods).unwrap_or_else(|_| "[]".to_string()),
+    );
+    let _ = db.save_settings(&items);
+}
+
+fn param_attributes_key(device_id: &str) -> String {
+    format!("param_attributes::{}", device_id)
+}
+
+fn save_parameter_attributes(
+    db: &Db,
+    device_id: &str,
+    attrs: &[xml::ParameterAttribute],
+) {
+    if attrs.is_empty() {
+        return;
+    }
+    let key = param_attributes_key(device_id);
+    let mut existing: serde_json::Map<String, serde_json::Value> = db
+        .get_all_settings()
+        .ok()
+        .and_then(|m| m.get(&key).cloned())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    for attr in attrs {
+        existing.insert(
+            attr.name.clone(),
+            serde_json::json!({
+                "notification": attr.notification,
+                "notification_change": attr.notification_change,
+                "access_list": attr.access_list,
+            }),
+        );
+    }
+    let mut items = HashMap::new();
+    items.insert(
+        key,
+        serde_json::Value::Object(existing).to_string(),
+    );
+    let _ = db.save_settings(&items);
+}
+
+fn refresh_hosted_file_url(db: &Db, payload: &mut serde_json::Value) {
+    let Some(fid) = payload
+        .get("file_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+    else {
+        return;
+    };
+    let base = payload
+        .get("base_url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            payload
+                .get("url")
+                .and_then(|v| v.as_str())
+                .and_then(|u| u.rsplit_once("/acs-files/").map(|(b, _)| b.to_string()))
+        });
+    let Some(base) = base else {
+        return;
+    };
+    let token = files::make_file_token(db, &fid);
+    let url = format!("{}/acs-files/{}", base.trim_end_matches('/'), token);
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("url".to_string(), serde_json::Value::String(url));
+        obj.insert(
+            "url_expires_in".to_string(),
+            serde_json::Value::from(files::file_token_ttl_secs()),
+        );
+    }
+}
+
+fn find_download_task_by_command_key(
+    db: &Db,
+    device_id: &str,
+    command_key: &str,
+) -> Option<String> {
+    let tasks = db.list_tasks(Some(device_id)).ok()?;
+    let mut fallback = None;
+    for task in tasks {
+        if task.task_type != "download" && task.task_type != "schedule_download" {
+            continue;
+        }
+        let payload: serde_json::Value =
+            serde_json::from_str(&task.payload).unwrap_or_default();
+        let key = payload["command_key"].as_str().unwrap_or("");
+        if !command_key.trim().is_empty() && key == command_key.trim() {
+            return Some(task.id);
+        }
+        if fallback.is_none() && command_key.trim().is_empty() {
+            fallback = Some(task.id);
+        }
+    }
+    fallback
 }
 
 fn mark_unsupported_subtrees(db: &Db, device_id: &str, paths: &[String]) {
@@ -280,6 +639,95 @@ pub struct CwmpState {
     pub db: Db,
     pub vendor: VendorEngine,
     pub sessions: Arc<Mutex<HashMap<String, CwmpSession>>>,
+    pub session_timeout: Duration,
+    pub device_locks: Arc<Vec<tokio::sync::Mutex<()>>>,
+}
+
+impl CwmpState {
+    pub fn cleanup_sessions(&self) {
+        let timeout = self.session_timeout;
+        let mut expired_tasks: Vec<String> = Vec::new();
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.retain(|_, s| {
+                let keep = s.last_seen.elapsed() < timeout;
+                if !keep {
+                    if let Some(tid) = s.active_task_id.clone() {
+                        expired_tasks.push(tid);
+                    }
+                }
+                keep
+            });
+        }
+        for tid in expired_tasks {
+            let _ = self.db.retry_task(
+                &tid,
+                "Session CWMP kedaluwarsa: CPE tidak melanjutkan sesi",
+            );
+        }
+    }
+
+    fn touch_session(&self, sid: &str) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if let Some(s) = sessions.get_mut(sid) {
+                s.last_seen = Instant::now();
+            }
+        }
+    }
+
+    fn session_device(&self, sid: &str) -> Option<String> {
+        self.sessions
+            .lock()
+            .ok()
+            .and_then(|m| m.get(sid).map(|s| s.device_id.clone()))
+    }
+
+    fn find_sid_by_peer(&self, ip: IpAddr) -> Option<String> {
+        let sessions = self.sessions.lock().ok()?;
+        let mut matches = sessions
+            .iter()
+            .filter(|(_, s)| s.peer_ip == Some(ip));
+        let (sid, _) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(sid.clone())
+    }
+
+    async fn lock_device(&self, device_id: &str) -> tokio::sync::MutexGuard<'_, ()> {
+        let mut hasher = DefaultHasher::new();
+        device_id.hash(&mut hasher);
+        let idx = (hasher.finish() as usize) % self.device_locks.len();
+        self.device_locks[idx].lock().await
+    }
+}
+
+fn device_id_from_inform(inf: &xml::CwmpInform) -> String {
+    let oui = if inf.oui.is_empty() { "000000".to_string() } else { inf.oui.clone() };
+    let pc = if inf.product_class.is_empty() { "ONU".to_string() } else { inf.product_class.clone() };
+    let sn = if inf.serial_number.is_empty() { "UNKNOWN".to_string() } else { inf.serial_number.clone() };
+    format!("{}-{}-{}", oui, pc, sn)
+}
+
+fn resolve_session_sid(
+    state: &CwmpState,
+    headers: &HeaderMap,
+    peer_ip: IpAddr,
+    allow_peer_fallback: bool,
+) -> Option<String> {
+    if let Some(sid) = extract_sid(headers) {
+        if state.sessions.lock().ok().map(|m| m.contains_key(&sid)).unwrap_or(false) {
+            return Some(sid);
+        }
+    }
+    if allow_peer_fallback {
+        state.find_sid_by_peer(peer_ip)
+    } else {
+        None
+    }
+}
+
+fn is_transient_fault(code: &str) -> bool {
+    matches!(code.trim(), "9002" | "9004")
 }
 
 fn extract_sid(headers: &HeaderMap) -> Option<String> {
@@ -293,12 +741,28 @@ fn extract_sid(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+fn soap_response_opt(xml_body: String, sid: Option<&str>) -> axum::response::Response {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, "text/xml; charset=utf-8".parse().unwrap());
+    if let Some(sid) = sid.filter(|s| !s.is_empty()) {
+        headers.insert(
+            header::SET_COOKIE,
+            format!("RUST_ACS_SID={}; Path=/; HttpOnly; SameSite=Lax", sid)
+                .parse()
+                .unwrap(),
+        );
+    }
+    (StatusCode::OK, headers, xml_body).into_response()
+}
+
 fn soap_response(xml_body: String, sid: &str) -> impl IntoResponse {
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, "text/xml; charset=utf-8".parse().unwrap());
     headers.insert(
         header::SET_COOKIE,
-        format!("RUST_ACS_SID={}; Path=/", sid).parse().unwrap(),
+        format!("RUST_ACS_SID={}; Path=/; HttpOnly; SameSite=Lax", sid)
+            .parse()
+            .unwrap(),
     );
     (StatusCode::OK, headers, xml_body)
 }
@@ -311,24 +775,62 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
 
     while let Ok(Some(task)) = state.db.pop_next_pending_task(&sess.device_id) {
         let cwmp_id = format!("task-{}", &task.id[..8]);
+        let parameter_key = format!("rustacs-{}", uuid::Uuid::new_v4());
         let mut payload: serde_json::Value =
             serde_json::from_str(&task.payload).unwrap_or_default();
 
         let mut task_paths: Vec<String> = Vec::new();
+        let data_model = sess.data_model.clone();
         let xml_req = match task.task_type.as_str() {
             "get_params" => {
                 let paths: Vec<String> = payload["paths"]
                     .as_array()
                     .map(|a| {
                         a.iter()
-                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .filter_map(|v| {
+                                v.as_str().map(|s| {
+                                    paths::resolve_path_for_model(&data_model, s)
+                                })
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
+                if paths.is_empty() {
+                    let _ = state.db.finish_task(
+                        &task.id,
+                        "done",
+                        "Skipped: daftar path GetParameterValues kosong",
+                    );
+                    continue;
+                }
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert(
+                        "paths".to_string(),
+                        serde_json::Value::Array(
+                            paths
+                                .iter()
+                                .map(|p| serde_json::Value::String(p.clone()))
+                                .collect(),
+                        ),
+                    );
+                }
                 task_paths = paths.clone();
                 xml::build_get_parameter_values(&cwmp_id, &paths)
             }
             "set_params" => {
+                if let Some(arr) = payload.get_mut("params").and_then(|v| v.as_array_mut()) {
+                    for item in arr.iter_mut() {
+                        if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                            let resolved = paths::resolve_path_for_model(&data_model, name);
+                            if let Some(obj) = item.as_object_mut() {
+                                obj.insert(
+                                    "name".to_string(),
+                                    serde_json::Value::String(resolved),
+                                );
+                            }
+                        }
+                    }
+                }
                 let unsupported = get_unsupported_set_params(&state.db, &sess.device_id);
                 let mut skipped: Vec<String> = Vec::new();
                 let updates: Vec<(String, String, String)> = payload["params"]
@@ -339,6 +841,11 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
                                 let name = item["name"].as_str()?.to_string();
                                 let val = item["value"].as_str().unwrap_or("").to_string();
                                 let t = item["type"].as_str().unwrap_or("xsd:string").to_string();
+                                let trimmed = name.trim();
+                                if trimmed.is_empty() || trimmed.ends_with('.') {
+                                    skipped.push(name);
+                                    return None;
+                                }
                                 if unsupported.contains(&name) {
                                     skipped.push(name);
                                     return None;
@@ -354,7 +861,7 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
                         "Skipped: tidak ada parameter yang bisa dikirim".to_string()
                     } else {
                         format!(
-                            "Skipped: parameter dikenal tidak didukung model ONT ini ({})",
+                            "Skipped: parameter tidak valid/tidak didukung model ONT ini ({})",
                             skipped.join(", ")
                         )
                     };
@@ -393,30 +900,256 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
                     );
                 }
 
-                xml::build_set_parameter_values(&cwmp_id, &updates)
+                xml::build_set_parameter_values(&cwmp_id, &updates, &parameter_key)
             }
             "add_object" => {
-                let obj = payload["object_name"].as_str().unwrap_or("");
-                xml::build_add_object(&cwmp_id, obj)
+                let raw = payload["object_name"].as_str().unwrap_or("");
+                let obj = paths::resolve_path_for_model(&data_model, raw);
+                if obj.trim_end_matches('.').trim().is_empty() {
+                    let _ = state.db.finish_task(
+                        &task.id,
+                        "done",
+                        "Skipped: object_name AddObject kosong",
+                    );
+                    continue;
+                }
+                if let Some(o) = payload.as_object_mut() {
+                    o.insert(
+                        "object_name".to_string(),
+                        serde_json::Value::String(obj.clone()),
+                    );
+                }
+                xml::build_add_object(&cwmp_id, &obj, &parameter_key)
             }
             "delete_object" => {
-                let obj = payload["object_name"].as_str().unwrap_or("");
-                xml::build_delete_object(&cwmp_id, obj)
+                let raw = payload["object_name"].as_str().unwrap_or("");
+                let obj = paths::resolve_path_for_model(&data_model, raw);
+                if obj.trim_end_matches('.').trim().is_empty() {
+                    let _ = state.db.finish_task(
+                        &task.id,
+                        "done",
+                        "Skipped: object_name DeleteObject kosong",
+                    );
+                    continue;
+                }
+                if let Some(o) = payload.as_object_mut() {
+                    o.insert(
+                        "object_name".to_string(),
+                        serde_json::Value::String(obj.clone()),
+                    );
+                }
+                xml::build_delete_object(&cwmp_id, &obj, &parameter_key)
             }
             "download" => {
-                let ft = payload["file_type"].as_str().unwrap_or("1 Firmware Upgrade Image");
-                let url = payload["url"].as_str().unwrap_or("");
+                refresh_hosted_file_url(&state.db, &mut payload);
+                let ft = payload["file_type"]
+                    .as_str()
+                    .unwrap_or("1 Firmware Upgrade Image")
+                    .to_string();
+                let url = payload["url"].as_str().unwrap_or("").to_string();
+                if url.trim().is_empty() {
+                    let _ = state
+                        .db
+                        .finish_task(&task.id, "done", "Skipped: URL Download kosong");
+                    continue;
+                }
                 let sz = payload["size"].as_u64().unwrap_or(0);
-                xml::build_download(&cwmp_id, ft, url, sz)
+                if let Some(o) = payload.as_object_mut() {
+                    o.insert(
+                        "command_key".to_string(),
+                        serde_json::Value::String(parameter_key.clone()),
+                    );
+                }
+                xml::build_download(&cwmp_id, &ft, &url, sz, &parameter_key)
             }
-            "reboot" => xml::build_reboot(&cwmp_id),
+            "reboot" => xml::build_reboot(&cwmp_id, &parameter_key),
             "factory_reset" => xml::build_factory_reset(&cwmp_id),
+            "get_names" => {
+                let raw = payload["path"].as_str().unwrap_or("InternetGatewayDevice.");
+                let path = paths::resolve_path_for_model(&data_model, raw);
+                if let Some(o) = payload.as_object_mut() {
+                    o.insert(
+                        "path".to_string(),
+                        serde_json::Value::String(path.clone()),
+                    );
+                }
+                task_paths = vec![path.clone()];
+                let next_level = payload["next_level"].as_bool().unwrap_or(true);
+                xml::build_get_parameter_names(&cwmp_id, &path, next_level)
+            }
+            "get_attributes" => {
+                let names: Vec<String> = payload["names"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| {
+                                v.as_str().map(|s| {
+                                    paths::resolve_path_for_model(&data_model, s)
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if names.is_empty() {
+                    let _ = state
+                        .db
+                        .finish_task(&task.id, "done", "Skipped: tidak ada parameter attribute yang diminta");
+                    continue;
+                }
+                if let Some(o) = payload.as_object_mut() {
+                    o.insert(
+                        "names".to_string(),
+                        serde_json::Value::Array(
+                            names
+                                .iter()
+                                .map(|p| serde_json::Value::String(p.clone()))
+                                .collect(),
+                        ),
+                    );
+                }
+                task_paths = names.clone();
+                xml::build_get_parameter_attributes(&cwmp_id, &names)
+            }
+            "set_attributes" => {
+                if let Some(arr) = payload
+                    .get_mut("attributes")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    for item in arr.iter_mut() {
+                        if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                            let resolved = paths::resolve_path_for_model(&data_model, name);
+                            if let Some(obj) = item.as_object_mut() {
+                                obj.insert(
+                                    "name".to_string(),
+                                    serde_json::Value::String(resolved),
+                                );
+                            }
+                        }
+                    }
+                }
+                let updates: Vec<xml::ParameterAttributeUpdate> = payload["attributes"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| {
+                                let name = item["name"].as_str()?.trim().to_string();
+                                if name.is_empty() {
+                                    return None;
+                                }
+                                let notification_change = item["notification_change"]
+                                    .as_bool()
+                                    .or_else(|| {
+                                        item["notification_change"]
+                                            .as_str()
+                                            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                                    })
+                                    .unwrap_or(false);
+                                let notification = item["notification"]
+                                    .as_i64()
+                                    .or_else(|| {
+                                        item["notification"]
+                                            .as_str()
+                                            .and_then(|v| v.parse::<i64>().ok())
+                                    })
+                                    .unwrap_or(0) as i32;
+                                let access_list: Vec<String> = item["access_list"]
+                                    .as_array()
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                Some(xml::ParameterAttributeUpdate {
+                                    name,
+                                    notification_change,
+                                    notification,
+                                    access_list,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if updates.is_empty() {
+                    let _ = state.db.finish_task(
+                        &task.id,
+                        "done",
+                        "Skipped: tidak ada perubahan attribute yang valid",
+                    );
+                    continue;
+                }
+                task_paths = updates.iter().map(|u| u.name.clone()).collect();
+                xml::build_set_parameter_attributes(&cwmp_id, &updates, &parameter_key)
+            }
+            "get_rpc_methods" => xml::build_get_rpc_methods(&cwmp_id),
+            "schedule_inform" => {
+                let delay = payload["delay_seconds"]
+                    .as_u64()
+                    .unwrap_or(60)
+                    .clamp(1, 86400) as u32;
+                if let Some(o) = payload.as_object_mut() {
+                    o.insert(
+                        "delay_seconds".to_string(),
+                        serde_json::Value::from(delay),
+                    );
+                    o.insert(
+                        "command_key".to_string(),
+                        serde_json::Value::String(parameter_key.clone()),
+                    );
+                }
+                xml::build_schedule_inform(&cwmp_id, delay, &parameter_key)
+            }
+            "schedule_download" => {
+                refresh_hosted_file_url(&state.db, &mut payload);
+                let ft = payload["file_type"]
+                    .as_str()
+                    .unwrap_or("1 Firmware Upgrade Image")
+                    .to_string();
+                let url = payload["url"].as_str().unwrap_or("").to_string();
+                if url.trim().is_empty() {
+                    let _ = state.db.finish_task(
+                        &task.id,
+                        "done",
+                        "Skipped: URL ScheduleDownload kosong",
+                    );
+                    continue;
+                }
+                let sz = payload["size"].as_u64().unwrap_or(0);
+                let delay = payload["delay_seconds"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(86400) as u32;
+                if let Some(o) = payload.as_object_mut() {
+                    o.insert(
+                        "command_key".to_string(),
+                        serde_json::Value::String(parameter_key.clone()),
+                    );
+                }
+                xml::build_schedule_download(&cwmp_id, &ft, &url, sz, delay, &parameter_key)
+            }
+            "cancel_transfer" => {
+                let key = payload["command_key"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if key.is_empty() {
+                    let _ = state.db.finish_task(
+                        &task.id,
+                        "done",
+                        "Skipped: CommandKey CancelTransfer kosong",
+                    );
+                    continue;
+                }
+                xml::build_cancel_transfer(&cwmp_id, &key)
+            }
             _ => {
                 let _ = state.db.finish_task(&task.id, "failed", "Unsupported task type");
                 continue;
             }
         };
 
+        let _ = state.db.update_task_payload(&task.id, &payload);
         if let Some(s) = state.sessions.lock().unwrap().get_mut(sid) {
             s.active_task_id = Some(task.id.clone());
             s.active_task_type = Some(task.task_type.clone());
@@ -457,14 +1190,18 @@ fn cwmp_basic_auth_matches(headers: &HeaderMap, expected_user: &str, expected_pa
     let Some((user, pass)) = text.split_once(':') else {
         return false;
     };
-    user == expected_user && pass == expected_pass
+    crate::util::constant_time_eq(user, expected_user)
+        & crate::util::constant_time_eq(pass, expected_pass)
 }
 
 pub async fn cwmp_handler(
     State(state): State<CwmpState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: String,
 ) -> impl IntoResponse {
+    state.cleanup_sessions();
+    let peer_ip = peer.ip();
     let settings = state.db.get_all_settings().unwrap_or_default();
     let cwmp_auth_enabled = settings
         .get("cwmp_auth_enabled")
@@ -484,21 +1221,83 @@ pub async fn cwmp_handler(
     }
 
     let msg = xml::parse_cwmp_xml(&body);
-    let existing_sid = extract_sid(&headers);
+    let allow_peer_fallback = !matches!(msg, xml::CwmpMessage::Inform(_));
+    let mut existing_sid = resolve_session_sid(&state, &headers, peer_ip, allow_peer_fallback);
+    let rate_key = cwmp_rate_key(
+        &msg,
+        &state,
+        &headers,
+        existing_sid.as_deref(),
+        peer_ip,
+    );
+    if let Err(retry_after) = cwmp_rate_check(&settings, &rate_key) {
+        let mut h = HeaderMap::new();
+        if let Ok(v) = retry_after.to_string().parse() {
+            h.insert(header::RETRY_AFTER, v);
+        }
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            h,
+            "Too many CWMP requests for this device/session — rate limit exceeded",
+        )
+            .into_response();
+    }
+
+    // Serialize requests for the same device. The device id is available from
+    // Inform directly, or from the session for responses/polls.
+    let lock_device_id = match &msg {
+        xml::CwmpMessage::Inform(inf) => Some(device_id_from_inform(inf)),
+        _ => existing_sid.as_ref().and_then(|sid| state.session_device(sid)),
+    };
+    let _device_guard = match lock_device_id {
+        Some(id) => Some(state.lock_device(&id).await),
+        None => None,
+    };
+
+    // Re-check after waiting on the per-device lock: another request may have
+    // expired or replaced the session while we were waiting.
+    existing_sid = existing_sid.filter(|sid| {
+        state
+            .sessions
+            .lock()
+            .ok()
+            .map(|m| m.contains_key(sid))
+            .unwrap_or(false)
+    });
+    if let Some(sid) = existing_sid.as_deref() {
+        state.touch_session(sid);
+    }
+
+    let audit_device = match &msg {
+        xml::CwmpMessage::Inform(inf) => Some(device_id_from_inform(inf)),
+        _ => existing_sid
+            .as_ref()
+            .and_then(|sid| state.session_device(sid)),
+    };
+    let mut audit = audit_device
+        .map(|did| CwmpAuditGuard::new(state.db.clone(), did, cwmp_message_label(&msg)));
 
     match msg {
         xml::CwmpMessage::Inform(inf) => {
             let oui = if inf.oui.is_empty() { "000000".to_string() } else { inf.oui.clone() };
             let pc = if inf.product_class.is_empty() { "ONU".to_string() } else { inf.product_class.clone() };
             let sn = if inf.serial_number.is_empty() { "UNKNOWN".to_string() } else { inf.serial_number.clone() };
-            let device_id = format!("{}-{}-{}", oui, pc, sn);
+            let device_id = device_id_from_inform(&inf);
+            let existing_device = state.db.get_device(&device_id).ok().flatten();
 
-            let data_model = if inf.params.keys().any(|k| k.starts_with("Device."))
-                && !inf.params.keys().any(|k| k.starts_with("InternetGatewayDevice."))
-            {
+            let has_tr181 = inf.params.keys().any(|k| k.starts_with("Device."))
+                && !inf.params.keys().any(|k| k.starts_with("InternetGatewayDevice."));
+            let has_tr098 = inf.params.keys().any(|k| k.starts_with("InternetGatewayDevice."));
+            let data_model = if has_tr181 {
                 "TR-181".to_string()
-            } else {
+            } else if has_tr098 {
                 "TR-098".to_string()
+            } else {
+                existing_device
+                    .as_ref()
+                    .map(|d| d.data_model.clone())
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or_else(|| "TR-098".to_string())
             };
 
             let get_p = |suffixes: &[&str]| -> String {
@@ -556,7 +1355,6 @@ pub async fn cwmp_handler(
             let tel = state
                 .vendor
                 .extract_telemetry(&oui, &inf.manufacturer, &model_name, &merged);
-            let existing_device = state.db.get_device(&device_id).ok().flatten();
             let prev_active_devices = existing_device
                 .as_ref()
                 .map(|d| d.active_devices)
@@ -617,57 +1415,42 @@ pub async fn cwmp_handler(
                 warn!("DB upsert_device_inform error: {}", e);
             }
 
-            // Evaluate matching Presets & Provisions on Inform
-            if let Ok(presets) = state.db.list_presets() {
-                let mut set_updates = Vec::new();
-                for preset in presets {
-                    let event_match = if let Some(ev_map) = preset.events.as_object() {
-                        ev_map.is_empty()
-                            || ev_map.iter().any(|(k, v)| {
-                                v.as_bool().unwrap_or(false)
-                                    && inf.events.iter().any(|e| e.contains(k.as_str()))
-                            })
-                    } else {
-                        true
-                    };
-                    if !event_match {
-                        continue;
-                    }
-                    if let Some(cfgs) = preset.configurations.as_array() {
-                        for cfg in cfgs {
-                            match cfg["type"].as_str().unwrap_or("") {
-                                "value" => {
-                                    if let (Some(name), Some(val)) =
-                                        (cfg["name"].as_str(), cfg["value"].as_str())
-                                    {
-                                        set_updates.push(serde_json::json!({
-                                            "name": name, "value": val, "type": "xsd:string"
-                                        }));
-                                    }
-                                }
-                                "add_tag" => {
-                                    if let Some(tag) = cfg["tag"].as_str() {
-                                        if let Ok(Some(mut d)) = state.db.get_device(&device_id) {
-                                            if !d.tags.iter().any(|t| t == tag) {
-                                                d.tags.push(tag.to_string());
-                                                let _ = state.db.update_device_tags(&device_id, &d.tags);
-                                            }
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-                if !set_updates.is_empty() {
-                    let _ = state.db.enqueue_task(
-                        &device_id,
-                        "set_params",
-                        &serde_json::json!({ "params": set_updates }),
+            append_inform_event_history(&state.db, &device_id, &inf.events);
+            let transfer_complete_event = inf
+                .events
+                .iter()
+                .any(|ev| ev.to_ascii_uppercase().contains("TRANSFER COMPLETE"));
+            if transfer_complete_event {
+                if let Some(tid) = complete_latest_waiting_transfer(&state.db, &device_id) {
+                    info!(
+                        "CWMP Inform event 7 TRANSFER COMPLETE menyelesaikan task {} pada {}",
+                        tid, device_id
                     );
                 }
+            } else if inf.events.iter().any(|ev| event_is_boot(ev)) {
+                if let Ok(n) = state
+                    .db
+                    .fail_waiting_transfers(&device_id, "CPE reboot sebelum TransferComplete diterima")
+                {
+                    if n > 0 {
+                        info!(
+                            "CWMP Inform reboot menandai {} transfer task gagal pada {}",
+                            n, device_id
+                        );
+                    }
+                }
             }
+
+            // Evaluate matching Presets & native Provisions on Inform.
+            let provision_outcome = provision::run_inform_presets(
+                &state,
+                &device_id,
+                &record,
+                &data_model,
+                &inf,
+                &merged,
+                &settings,
+            );
 
             // Auto-provision ConnectionRequest credentials & PeriodicInformInterval (configurable without scripts)
             let settings = state.db.get_all_settings().unwrap_or_default();
@@ -683,7 +1466,7 @@ pub async fn cwmp_handler(
                 .map(|d| d.connection_request_user == cr_user && d.connection_request_pass == cr_pass)
                 .unwrap_or(false);
 
-            if auto_cr_sync && !cr_synced {
+            if !provision_outcome.inform_provision_handled && auto_cr_sync && !cr_synced {
                 let _ = state.db.enqueue_task(
                     &device_id,
                     "set_params",
@@ -921,21 +1704,51 @@ pub async fn cwmp_handler(
                 }
             }
 
-            let sid = existing_sid.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            state.sessions.lock().unwrap().insert(
-                sid.clone(),
-                CwmpSession {
-                    device_id: device_id.clone(),
-                    active_task_id: None,
-                    active_task_type: None,
-                    active_task_paths: Vec::new(),
-                    active_task_payload: None,
-                    data_model,
-                    vendor_profile: tel.vendor_profile,
-                },
-            );
+            let (sid, replaced_tasks) = {
+                let mut sessions = state.sessions.lock().unwrap();
+                let sid = existing_sid
+                    .filter(|s| sessions.contains_key(s))
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                // Collect still-running tasks from the previous session for this
+                // device. A fresh Inform (e.g. after CPE reboot/link flap) means
+                // the old session is gone, so requeue its pending work immediately
+                // instead of waiting for the timeout sweeper.
+                let replaced_tasks: Vec<String> = sessions
+                    .iter()
+                    .filter(|(_, s)| s.device_id == device_id)
+                    .filter_map(|(_, s)| s.active_task_id.clone())
+                    .collect();
+                // Enforce a single active CWMP session per device. A fresh
+                // Inform without the previous cookie replaces the old session
+                // instead of leaking it in the map.
+                sessions.retain(|k, s| s.device_id != device_id || k == &sid);
+                sessions.insert(
+                    sid.clone(),
+                    CwmpSession {
+                        device_id: device_id.clone(),
+                        active_task_id: None,
+                        active_task_type: None,
+                        active_task_paths: Vec::new(),
+                        active_task_payload: None,
+                        data_model,
+                        vendor_profile: tel.vendor_profile,
+                        last_seen: Instant::now(),
+                        peer_ip: Some(peer_ip),
+                    },
+                );
+                (sid, replaced_tasks)
+            };
+            for tid in replaced_tasks {
+                let _ = state.db.retry_task(
+                    &tid,
+                    "CPE memulai sesi CWMP baru saat task masih aktif",
+                );
+            }
 
             info!("CWMP Inform from {} [{}] events={:?}", device_id, model_name, inf.events);
+            if let Some(a) = audit.as_mut() {
+                a.set_outcome(format!("events={}", inf.events.join(", ")));
+            }
             soap_response(xml::build_inform_response(&inf.cwmp_id), &sid).into_response()
         }
 
@@ -976,10 +1789,16 @@ pub async fn cwmp_handler(
                         for (k, (v, _)) in &params {
                             merged.insert(k.clone(), v.clone());
                         }
-                        if let Some(sw) = merged.get("InternetGatewayDevice.DeviceInfo.SoftwareVersion") {
+                        if let Some(sw) = merged
+                            .get("InternetGatewayDevice.DeviceInfo.SoftwareVersion")
+                            .or_else(|| merged.get("Device.DeviceInfo.SoftwareVersion"))
+                        {
                             if !sw.is_empty() { dev.software_version = sw.clone(); }
                         }
-                        if let Some(hw) = merged.get("InternetGatewayDevice.DeviceInfo.HardwareVersion") {
+                        if let Some(hw) = merged
+                            .get("InternetGatewayDevice.DeviceInfo.HardwareVersion")
+                            .or_else(|| merged.get("Device.DeviceInfo.HardwareVersion"))
+                        {
                             if !hw.is_empty() { dev.hardware_version = hw.clone(); }
                         }
                         if let Some(u) = merged
@@ -1035,9 +1854,226 @@ pub async fn cwmp_handler(
             StatusCode::NO_CONTENT.into_response()
         }
 
+        xml::CwmpMessage::GetParameterNamesResponse { params, .. } => {
+            if let Some(sid) = existing_sid {
+                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    let metadata: Vec<(String, bool)> = params
+                        .iter()
+                        .map(|p| (p.name.clone(), p.writable))
+                        .collect();
+                    let _ = state.db.upsert_device_param_metadata(&sess.device_id, &metadata);
+                    if let Some(tid) = sess.active_task_id {
+                        let writable = params.iter().filter(|p| p.writable).count();
+                        let result = format!(
+                            "{} parameter ditemukan ({} writable)",
+                            params.len(),
+                            writable
+                        );
+                        let _ = state.db.finish_task(&tid, "done", &result);
+                    }
+                }
+                return dispatch_next_or_close(&state, &sid);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        xml::CwmpMessage::GetParameterAttributesResponse { params, .. } => {
+            if let Some(sid) = existing_sid {
+                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    save_parameter_attributes(&state.db, &sess.device_id, &params);
+                    if let Some(tid) = sess.active_task_id {
+                        let result = format!(
+                            "Parameter attributes updated ({} parameter)",
+                            params.len()
+                        );
+                        let _ = state.db.finish_task(&tid, "done", &result);
+                    }
+                }
+                return dispatch_next_or_close(&state, &sid);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        xml::CwmpMessage::SetParameterAttributesResponse { status, .. } => {
+            if let Some(sid) = existing_sid {
+                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    if let Some(tid) = sess.active_task_id {
+                        if status == 0 {
+                            if let Some(arr) = sess
+                                .active_task_payload
+                                .as_ref()
+                                .and_then(|pl| pl["attributes"].as_array())
+                            {
+                                let attrs: Vec<xml::ParameterAttribute> = arr
+                                    .iter()
+                                    .filter_map(|item| {
+                                        let name =
+                                            item["name"].as_str()?.trim().to_string();
+                                        if name.is_empty() {
+                                            return None;
+                                        }
+                                        Some(xml::ParameterAttribute {
+                                            name,
+                                            notification: item["notification"]
+                                                .as_i64()
+                                                .unwrap_or(0)
+                                                as i32,
+                                            notification_change: item["notification_change"]
+                                                .as_bool()
+                                                .unwrap_or(false),
+                                            access_list: item["access_list"]
+                                                .as_array()
+                                                .map(|a| {
+                                                    a.iter()
+                                                        .filter_map(|v| {
+                                                            v.as_str().map(|s| s.to_string())
+                                                        })
+                                                        .collect()
+                                                })
+                                                .unwrap_or_default(),
+                                        })
+                                    })
+                                    .collect();
+                                save_parameter_attributes(&state.db, &sess.device_id, &attrs);
+                            }
+                            let _ = state.db.finish_task(
+                                &tid,
+                                "done",
+                                &format!("SetParameterAttributes applied (status={})", status),
+                            );
+                        } else {
+                            let result =
+                                format!("SetParameterAttributes gagal (status={})", status);
+                            let _ = state.db.finish_task(&tid, "failed", &result);
+                            let _ = state.db.record_fault(
+                                &sess.device_id,
+                                "cwmp",
+                                &format!("SET_ATTRIBUTES_STATUS_{}", status),
+                                &result,
+                                "",
+                            );
+                        }
+                    }
+                }
+                return dispatch_next_or_close(&state, &sid);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        xml::CwmpMessage::GetRPCMethodsResponse { methods, .. } => {
+            if let Some(sid) = existing_sid {
+                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    save_rpc_methods(&state.db, &sess.device_id, &methods);
+                    if let Some(tid) = sess.active_task_id {
+                        let _ = state.db.finish_task(
+                            &tid,
+                            "done",
+                            &format!("{} RPC method didukung", methods.len()),
+                        );
+                    }
+                }
+                return dispatch_next_or_close(&state, &sid);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        xml::CwmpMessage::ScheduleInformResponse { .. } => {
+            if let Some(sid) = existing_sid {
+                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    if let Some(tid) = sess.active_task_id {
+                        let delay = sess
+                            .active_task_payload
+                            .as_ref()
+                            .and_then(|pl| pl["delay_seconds"].as_u64())
+                            .unwrap_or(0);
+                        let result = format!("ScheduleInform diterima (delay={}s)", delay);
+                        let _ = state.db.finish_task(&tid, "done", &result);
+                    }
+                }
+                return dispatch_next_or_close(&state, &sid);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        xml::CwmpMessage::TransferComplete {
+            cwmp_id,
+            command_key,
+            fault_code,
+            fault_string,
+        } => {
+            let sid = existing_sid;
+            if let Some(device_id) = sid.as_deref().and_then(|s| state.session_device(s)) {
+                let failed = !fault_code.trim().is_empty() && fault_code.trim() != "0";
+                if let Some(tid) =
+                    find_download_task_by_command_key(&state.db, &device_id, &command_key)
+                {
+                    if failed {
+                        let result = format!(
+                            "TransferComplete gagal ({}): {}",
+                            fault_code.trim(),
+                            fault_string.trim()
+                        );
+                        let _ = state.db.record_task_result(&tid, "failed", &result);
+                        let _ = state.db.record_fault(
+                            &device_id,
+                            "cwmp",
+                            fault_code.trim(),
+                            fault_string.trim(),
+                            &format!("CommandKey={}", command_key),
+                        );
+                    } else {
+                        let result = if command_key.trim().is_empty() {
+                            "TransferComplete: transfer selesai".to_string()
+                        } else {
+                            format!(
+                                "TransferComplete: transfer selesai (CommandKey={})",
+                                command_key.trim()
+                            )
+                        };
+                        let _ = state.db.record_task_result(&tid, "done", &result);
+                    }
+                } else {
+                    warn!(
+                        "TransferComplete dari {} tidak menemukan task download (CommandKey={})",
+                        device_id,
+                        command_key
+                    );
+                }
+                if let Some(sid) = sid.as_deref() {
+                    if let Ok(mut sessions) = state.sessions.lock() {
+                        if let Some(sess) = sessions.get_mut(sid) {
+                            if sess.active_task_type.as_deref() == Some("download") {
+                                sess.active_task_id = None;
+                                sess.active_task_type = None;
+                                sess.active_task_paths.clear();
+                                sess.active_task_payload = None;
+                            }
+                            sess.last_seen = Instant::now();
+                        }
+                    }
+                }
+            }
+            let resp = xml::build_transfer_complete_response(&cwmp_id);
+            soap_response_opt(resp, sid.as_deref())
+        }
+
         xml::CwmpMessage::SetParameterValuesResponse { status, .. } => {
             if let Some(sid) = existing_sid {
                 if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    if status != 0 {
+                        if let Some(tid) = sess.active_task_id {
+                            let result = format!("SetParameterValues gagal (status={})", status);
+                            let _ = state.db.finish_task(&tid, "failed", &result);
+                            let _ = state.db.record_fault(
+                                &sess.device_id,
+                                "cwmp",
+                                &format!("SPV_STATUS_{}", status),
+                                &result,
+                                "",
+                            );
+                        }
+                        return dispatch_next_or_close(&state, &sid);
+                    }
                     if let Some(tid) = sess.active_task_id {
                         let skipped: Vec<String> = sess
                             .active_task_payload
@@ -1114,6 +2150,11 @@ pub async fn cwmp_handler(
                                                 }
                                             }
                                         }
+                                    } else if sess.data_model == "TR-181" && n.starts_with("Device.WiFi.") {
+                                        let pref = "Device.WiFi.".to_string();
+                                        if !touched_wlan_prefixes.contains(&pref) {
+                                            touched_wlan_prefixes.push(pref);
+                                        }
                                     }
                                 }
                             }
@@ -1128,8 +2169,13 @@ pub async fn cwmp_handler(
                     let pending = state.db.list_tasks(Some(&sess.device_id)).unwrap_or_default();
                     let has_get = pending.iter().any(|t| t.status == "pending" && t.task_type == "get_params");
                     if !has_get {
+                        let default_wifi = if sess.data_model == "TR-181" {
+                            "Device.WiFi.".to_string()
+                        } else {
+                            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.".to_string()
+                        };
                         if touched_wlan_prefixes.is_empty() {
-                            touched_wlan_prefixes.push("InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.".to_string());
+                            touched_wlan_prefixes.push(default_wifi);
                         }
                         for wp in touched_wlan_prefixes {
                             let _ = state.db.enqueue_task(
@@ -1138,11 +2184,18 @@ pub async fn cwmp_handler(
                                 &serde_json::json!({ "paths": [wp] }),
                             );
                         }
-                        let _ = state.db.enqueue_task(
-                            &sess.device_id,
-                            "get_params",
-                            &serde_json::json!({ "paths": ["InternetGatewayDevice.WANDevice.1."] }),
-                        );
+                        let wan_refresh = if sess.data_model == "TR-181" {
+                            vec!["Device.PPP.".to_string(), "Device.IP.".to_string()]
+                        } else {
+                            vec!["InternetGatewayDevice.WANDevice.1.".to_string()]
+                        };
+                        for rp in wan_refresh {
+                            let _ = state.db.enqueue_task(
+                                &sess.device_id,
+                                "get_params",
+                                &serde_json::json!({ "paths": [rp] }),
+                            );
+                        }
                     }
                 }
                 return dispatch_next_or_close(&state, &sid);
@@ -1154,7 +2207,19 @@ pub async fn cwmp_handler(
             if let Some(sid) = existing_sid {
                 if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
                     if let Some(tid) = sess.active_task_id {
-                        let _ = state.db.finish_task(&tid, "done", &format!("Object deleted (status={})", status));
+                        if status == 0 {
+                            let _ = state.db.finish_task(&tid, "done", &format!("Object deleted (status={})", status));
+                        } else {
+                            let result = format!("DeleteObject gagal (status={})", status);
+                            let _ = state.db.finish_task(&tid, "failed", &result);
+                            let _ = state.db.record_fault(
+                                &sess.device_id,
+                                "cwmp",
+                                &format!("SPV_STATUS_{}", status),
+                                &result,
+                                "",
+                            );
+                        }
                     }
                     if status == 0 {
                         if let Some(ref payload) = sess.active_task_payload {
@@ -1194,7 +2259,117 @@ pub async fn cwmp_handler(
             if let Some(sid) = existing_sid {
                 if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
                     if let Some(tid) = sess.active_task_id {
-                        let _ = state.db.finish_task(&tid, "done", &format!("Download started (status={})", status));
+                        if status == 0 {
+                            let cmd = sess
+                                .active_task_payload
+                                .as_ref()
+                                .and_then(|pl| pl["command_key"].as_str())
+                                .unwrap_or("");
+                            let result = if cmd.is_empty() {
+                                "Download accepted (status=0) — menunggu TransferComplete".to_string()
+                            } else {
+                                format!(
+                                    "Download accepted (status=0, CommandKey={}) — menunggu TransferComplete",
+                                    cmd
+                                )
+                            };
+                            let _ = state.db.record_task_result(
+                                &tid,
+                                "waiting_transfer",
+                                &result,
+                            );
+                        } else {
+                            let result = format!("Download ditolak CPE (status={})", status);
+                            let _ = state.db.finish_task(&tid, "failed", &result);
+                            let _ = state.db.record_fault(
+                                &sess.device_id,
+                                "cwmp",
+                                &format!("DOWNLOAD_STATUS_{}", status),
+                                &result,
+                                "",
+                            );
+                        }
+                    }
+                }
+                return dispatch_next_or_close(&state, &sid);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        xml::CwmpMessage::ScheduleDownloadResponse { .. } => {
+            if let Some(sid) = existing_sid {
+                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    if let Some(tid) = sess.active_task_id {
+                        let pl = sess.active_task_payload.as_ref();
+                        let cmd = pl.and_then(|p| p["command_key"].as_str()).unwrap_or("");
+                        let delay = pl.and_then(|p| p["delay_seconds"].as_u64()).unwrap_or(0);
+                        let result = if cmd.is_empty() {
+                            format!(
+                                "ScheduleDownload accepted (delay={}s) — menunggu TransferComplete",
+                                delay
+                            )
+                        } else {
+                            format!(
+                                "ScheduleDownload accepted (delay={}s, CommandKey={}) — menunggu TransferComplete",
+                                delay, cmd
+                            )
+                        };
+                        let _ = state.db.record_task_result(
+                            &tid,
+                            "waiting_transfer",
+                            &result,
+                        );
+                    }
+                }
+                return dispatch_next_or_close(&state, &sid);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+
+        xml::CwmpMessage::CancelTransferResponse { status, .. } => {
+            if let Some(sid) = existing_sid {
+                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    if let Some(tid) = sess.active_task_id {
+                        if status == 0 {
+                            let _ = state.db.finish_task(
+                                &tid,
+                                "done",
+                                "CancelTransfer accepted (status=0)",
+                            );
+                            if let Some(cmd) = sess
+                                .active_task_payload
+                                .as_ref()
+                                .and_then(|p| p["command_key"].as_str())
+                                .map(|s| s.to_string())
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                if let Some(dl_tid) = find_download_task_by_command_key(
+                                    &state.db,
+                                    &sess.device_id,
+                                    &cmd,
+                                ) {
+                                    let _ = state.db.record_task_result(
+                                        &dl_tid,
+                                        "failed",
+                                        &format!(
+                                            "CancelTransfer: transfer dibatalkan oleh ACS (CommandKey={})",
+                                            cmd
+                                        ),
+                                    );
+                                }
+                            }
+                        } else {
+                            let result =
+                                format!("CancelTransfer gagal (status={})", status);
+                            let _ = state.db.finish_task(&tid, "failed", &result);
+                            let _ = state.db.record_fault(
+                                &sess.device_id,
+                                "cwmp",
+                                &format!("CANCEL_TRANSFER_STATUS_{}", status),
+                                &result,
+                                "",
+                            );
+                        }
                     }
                 }
                 return dispatch_next_or_close(&state, &sid);
@@ -1205,27 +2380,57 @@ pub async fn cwmp_handler(
         xml::CwmpMessage::AddObjectResponse { instance_number, status, .. } => {
             if let Some(sid) = existing_sid {
                 if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                    let succeeded = status == 0 && instance_number > 0;
                     if let Some(tid) = sess.active_task_id {
-                        let _ = state.db.finish_task(
-                            &tid,
-                            "done",
-                            &format!("Object created: instance={} (status={})", instance_number, status),
-                        );
+                        if succeeded {
+                            let _ = state.db.finish_task(
+                                &tid,
+                                "done",
+                                &format!("Object created: instance={} (status={})", instance_number, status),
+                            );
+                        } else {
+                            let result = format!(
+                                "AddObject gagal: instance={} (status={})",
+                                instance_number, status
+                            );
+                            let _ = state.db.finish_task(&tid, "failed", &result);
+                            let _ = state.db.record_fault(
+                                &sess.device_id,
+                                "cwmp",
+                                &format!("ADD_OBJECT_STATUS_{}", status),
+                                &result,
+                                "",
+                            );
+                        }
                     }
                     // Chained WAN creation: WANConnectionDevice.{WCD} -> WANIP/PPPConnection.{SLOT} -> SetParameterValues -> Refresh
+                    if succeeded {
                     if let Some(payload) = sess.active_task_payload {
                         let inst_str = instance_number.to_string();
                         if let Some(child_type) = payload["next_add_child"].as_str() {
-                            let child_obj = format!(
-                                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.{}.",
-                                instance_number, child_type
+                            let parent = payload["object_name"]
+                                .as_str()
+                                .unwrap_or("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.")
+                                .trim_end_matches('.');
+                            let child_raw = format!(
+                                "{}.{}.{}.",
+                                parent, instance_number, child_type
                             );
+                            let child_obj =
+                                paths::resolve_path_for_model(&sess.data_model, &child_raw);
                             let mut next_pl = serde_json::json!({ "object_name": child_obj });
                             if let Some(arr) = payload["next_set_params"].as_array() {
                                 let resolved: Vec<serde_json::Value> = arr
                                     .iter()
                                     .map(|item| {
-                                        let n = item["name"].as_str().unwrap_or("").replace("{WCD}", &inst_str);
+                                        let raw = item["name"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .replace("{WCD}", &inst_str);
+                                        let n = paths::resolve_path_for_model(
+                                            &sess.data_model,
+                                            &raw,
+                                        );
                                         let v = item["value"].as_str().unwrap_or("").replace("{WCD}", &inst_str);
                                         let t = item["type"].as_str().unwrap_or("xsd:string");
                                         serde_json::json!({ "name": n, "value": v, "type": t })
@@ -1238,7 +2443,14 @@ pub async fn cwmp_handler(
                             let resolved: Vec<serde_json::Value> = arr
                                 .iter()
                                 .map(|item| {
-                                    let n = item["name"].as_str().unwrap_or("").replace("{SLOT}", &inst_str);
+                                    let raw = item["name"]
+                                        .as_str()
+                                        .unwrap_or("")
+                                        .replace("{SLOT}", &inst_str);
+                                    let n = paths::resolve_path_for_model(
+                                        &sess.data_model,
+                                        &raw,
+                                    );
                                     let v = item["value"].as_str().unwrap_or("").replace("{SLOT}", &inst_str);
                                     let t = item["type"].as_str().unwrap_or("xsd:string");
                                     serde_json::json!({ "name": n, "value": v, "type": t })
@@ -1251,15 +2463,20 @@ pub async fn cwmp_handler(
                                     &serde_json::json!({ "params": resolved }),
                                 );
                             }
-                            let refresh_path = payload["refresh_path"]
+                            let raw_refresh = payload["refresh_path"]
                                 .as_str()
                                 .unwrap_or("InternetGatewayDevice.WANDevice.1.");
+                            let refresh_path = paths::resolve_path_for_model(
+                                &sess.data_model,
+                                raw_refresh,
+                            );
                             let _ = state.db.enqueue_task(
                                 &sess.device_id,
                                 "get_params",
                                 &serde_json::json!({ "paths": [refresh_path] }),
                             );
                         }
+                    }
                     }
                 }
                 return dispatch_next_or_close(&state, &sid);
@@ -1280,6 +2497,9 @@ pub async fn cwmp_handler(
         }
 
         xml::CwmpMessage::Fault { code, message, .. } => {
+            if let Some(a) = audit.as_mut() {
+                a.set_outcome(format!("fault {}: {}", code.trim(), message.trim()));
+            }
             if let Some(sid) = existing_sid {
                 if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
                     let is_optional_get_9005 = code.trim() == "9005"
@@ -1320,56 +2540,163 @@ pub async fn cwmp_handler(
                         );
                     } else {
                         // SetParameterValues can reject individual parameters with
-                        // 9005 "Invalid parameter name". Learn those names per device
-                        // and retry only the parameters that are still valid.
+                        // 9005 "Invalid parameter name" (sometimes without a parameter
+                        // name), or report other per-parameter faults. Learn invalid
+                        // names and isolate nameless 9005 by splitting tasks per parameter.
                         let param_faults = xml::parse_set_parameter_faults(&body);
                         let mut invalid_names: Vec<String> = param_faults
                             .iter()
-                            .filter(|pf| pf.code.trim() == "9005" && !pf.name.trim().is_empty())
+                            .filter(|pf| {
+                                let name = pf.name.trim();
+                                !name.is_empty()
+                                    && (pf.code.trim() == "9005" || name.ends_with('.'))
+                            })
                             .map(|pf| pf.name.trim().to_string())
                             .collect();
                         invalid_names.sort();
                         invalid_names.dedup();
+                        let other_faults: Vec<String> = param_faults
+                            .iter()
+                            .filter(|pf| {
+                                let name = pf.name.trim();
+                                !name.is_empty()
+                                    && pf.code.trim() != "9005"
+                                    && !name.ends_with('.')
+                            })
+                            .map(|pf| format!("{} ({})", pf.name.trim(), pf.code.trim()))
+                            .collect();
+                        let active_is_set =
+                            sess.active_task_type.as_deref() == Some("set_params");
+                        let active_params: Vec<serde_json::Value> = if active_is_set {
+                            sess.active_task_payload
+                                .as_ref()
+                                .and_then(|pl| pl["params"].as_array())
+                                .cloned()
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        let has_nameless_9005 = param_faults.iter().any(|pf| {
+                            pf.code.trim() == "9005" && pf.name.trim().is_empty()
+                        }) || (code.trim() == "9005" && param_faults.is_empty());
+                        let mut isolation_enqueued = 0usize;
+                        let mut learned_single: Option<String> = None;
 
-                        let mut remaining: Vec<serde_json::Value> = Vec::new();
                         if !invalid_names.is_empty() {
-                            mark_unsupported_set_params(&state.db, &sess.device_id, &invalid_names);
-                            if sess.active_task_type.as_deref() == Some("set_params") {
-                                if let Some(ref pl) = sess.active_task_payload {
-                                    if let Some(arr) = pl["params"].as_array() {
-                                        remaining = arr
-                                            .iter()
-                                            .filter(|item| {
-                                                let name = item["name"].as_str().unwrap_or("");
-                                                !invalid_names.iter().any(|bad| bad == name)
-                                            })
-                                            .cloned()
-                                            .collect();
-                                    }
-                                }
-                            }
+                            mark_unsupported_set_params(
+                                &state.db,
+                                &sess.device_id,
+                                &invalid_names,
+                            );
                             info!(
                                 "CWMP learn unsupported set params on {}: {:?}",
                                 sess.device_id, invalid_names
                             );
+                        } else if active_is_set && has_nameless_9005 && !active_params.is_empty()
+                        {
+                            if active_params.len() > 1 {
+                                for item in &active_params {
+                                    let payload = serde_json::json!({
+                                        "params": [item],
+                                        "max_attempts": 1,
+                                        "isolated_from": sess.active_task_id,
+                                    });
+                                    if state
+                                        .db
+                                        .enqueue_task(&sess.device_id, "set_params", &payload)
+                                        .is_ok()
+                                    {
+                                        isolation_enqueued += 1;
+                                    }
+                                }
+                                info!(
+                                    "CWMP isolate nameless 9005 on {} into {} set_params task(s)",
+                                    sess.device_id, isolation_enqueued
+                                );
+                            } else if let Some(name) = active_params[0]["name"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|n| !n.is_empty())
+                            {
+                                mark_unsupported_set_params(
+                                    &state.db,
+                                    &sess.device_id,
+                                    &[name.to_string()],
+                                );
+                                invalid_names.push(name.to_string());
+                                learned_single = Some(name.to_string());
+                                info!(
+                                    "CWMP learn unsupported set param (isolated 9005) on {}: {}",
+                                    sess.device_id, name
+                                );
+                            }
                         }
 
+                        let mut remaining: Vec<serde_json::Value> = Vec::new();
+                        if active_is_set && !invalid_names.is_empty() {
+                            if let Some(ref pl) = sess.active_task_payload {
+                                if let Some(arr) = pl["params"].as_array() {
+                                    remaining = arr
+                                        .iter()
+                                        .filter(|item| {
+                                            let name = item["name"].as_str().unwrap_or("");
+                                            !invalid_names.iter().any(|bad| bad == name)
+                                        })
+                                        .cloned()
+                                        .collect();
+                                }
+                            }
+                        }
+
+                        let mut result = format!("{}: {}", code, message);
+                        if !invalid_names.is_empty() {
+                            result.push_str(&format!(
+                                " (parameter tidak didukung: {})",
+                                invalid_names.join(", ")
+                            ));
+                        }
+                        if !other_faults.is_empty() {
+                            result.push_str(&format!(
+                                " (parameter fault: {})",
+                                other_faults.join(", ")
+                            ));
+                        }
+                        if isolation_enqueued > 0 {
+                            result.push_str(&format!(
+                                " (diisolasi menjadi {} task per parameter)",
+                                isolation_enqueued
+                            ));
+                        }
                         if let Some(tid) = sess.active_task_id {
-                            let result = if invalid_names.is_empty() {
-                                format!("{}: {}", code, message)
+                            if isolation_enqueued > 0 {
+                                let _ = state.db.finish_task(&tid, "failed", &result);
+                            } else if learned_single.is_some() {
+                                let _ = state
+                                    .db
+                                    .finish_task(&tid, "done", &format!("Skipped: {}", result));
+                            } else if invalid_names.is_empty()
+                                && other_faults.is_empty()
+                                && is_transient_fault(&code)
+                            {
+                                let _ = state.db.retry_task(&tid, &result);
                             } else {
-                                format!(
-                                    "{}: {} (parameter tidak didukung: {})",
-                                    code,
-                                    message,
-                                    invalid_names.join(", ")
-                                )
-                            };
-                            let _ = state.db.finish_task(&tid, "failed", &result);
+                                let _ = state.db.finish_task(&tid, "failed", &result);
+                            }
                         }
-                        let _ = state.db.record_fault(&sess.device_id, "cwmp", &code, &message, &body);
+                        let fault_message = if let Some(ref name) = learned_single {
+                            format!("{} [{}]", message, name)
+                        } else {
+                            message.clone()
+                        };
+                        let _ = state.db.record_fault(
+                            &sess.device_id,
+                            "cwmp",
+                            &code,
+                            &fault_message,
+                            &body,
+                        );
 
-                        if !remaining.is_empty() {
+                        if !remaining.is_empty() && isolation_enqueued == 0 {
                             let mut retry = sess
                                 .active_task_payload
                                 .clone()
@@ -1380,6 +2707,7 @@ pub async fn cwmp_handler(
                                     serde_json::Value::Array(remaining.clone()),
                                 );
                                 obj.remove("skipped_params");
+                                obj.remove("isolated_from");
                                 let has_cr_user = remaining.iter().any(|item| {
                                     item["name"]
                                         .as_str()
@@ -1409,11 +2737,119 @@ pub async fn cwmp_handler(
             StatusCode::NO_CONTENT.into_response()
         }
 
-        xml::CwmpMessage::Unknown { method, .. } => {
+        xml::CwmpMessage::Unknown { cwmp_id, method } => {
+            if let Some(a) = audit.as_mut() {
+                a.set_outcome(format!("unknown method {}", method));
+            }
             warn!("Unknown CWMP method: {}", method);
-            StatusCode::NO_CONTENT.into_response()
+            let fault = xml::build_soap_fault(
+                &cwmp_id,
+                "9000",
+                &format!("Method {} not supported", method),
+            );
+            soap_response_opt(fault, existing_sid.as_deref())
+        }
+
+        xml::CwmpMessage::Malformed { cwmp_id } => {
+            if let Some(a) = audit.as_mut() {
+                a.set_outcome("malformed XML");
+            }
+            warn!("Malformed CWMP XML request");
+            let fault = xml::build_soap_fault(&cwmp_id, "9003", "Invalid SOAP request");
+            soap_response_opt(fault, None)
         }
     }
+}
+
+pub async fn serve_acs_file(
+    State(state): State<CwmpState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let Some(file_id) = files::verify_file_token(&state.db, &token) else {
+        return (StatusCode::NOT_FOUND, "Invalid or expired firmware token").into_response();
+    };
+    let rec = match state.db.get_acs_file(&file_id) {
+        Ok(Some(rec)) => rec,
+        _ => return (StatusCode::NOT_FOUND, "Firmware file not found").into_response(),
+    };
+    let path = files::file_path(&rec.id);
+    let meta = match tokio::fs::metadata(&path).await {
+        Ok(meta) if meta.is_file() => meta,
+        _ => return (StatusCode::NOT_FOUND, "Firmware file not found on disk").into_response(),
+    };
+    let size = meta.len();
+    let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let range = match files::parse_byte_range(range_header, size) {
+        Ok(r) => r,
+        Err(()) => {
+            let mut h = HeaderMap::new();
+            if let Ok(v) = format!("bytes */{}", size).parse() {
+                h.insert(header::CONTENT_RANGE, v);
+            }
+            return (StatusCode::RANGE_NOT_SATISFIABLE, h, "").into_response();
+        }
+    };
+    let (status, start, end, len) = match range {
+        Some((start, end)) => (
+            StatusCode::PARTIAL_CONTENT,
+            start,
+            end,
+            end.saturating_sub(start) + 1,
+        ),
+        None if size == 0 => (StatusCode::OK, 0, 0, 0),
+        None => (StatusCode::OK, 0, size - 1, size),
+    };
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(_) => return (StatusCode::NOT_FOUND, "Firmware file not readable").into_response(),
+    };
+    if len > 0 {
+        if file.seek(SeekFrom::Start(start)).await.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read firmware file")
+                .into_response();
+        }
+    }
+    let stream = futures_util::stream::unfold(
+        (file, len),
+        |(mut file, remaining)| async move {
+            if remaining == 0 {
+                return None;
+            }
+            let chunk_size = remaining.min(64 * 1024) as usize;
+            let mut buf = vec![0u8; chunk_size];
+            match file.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(n) => {
+                    buf.truncate(n);
+                    Some((
+                        Ok::<Bytes, std::io::Error>(Bytes::from(buf)),
+                        (file, remaining - n as u64),
+                    ))
+                }
+                Err(e) => Some((Err(e), (file, 0))),
+            }
+        },
+    );
+    let mut response_headers = HeaderMap::new();
+    response_headers.insert(
+        header::CONTENT_TYPE,
+        "application/octet-stream".parse().unwrap(),
+    );
+    response_headers.insert(
+        header::CONTENT_LENGTH,
+        len.to_string().parse().unwrap(),
+    );
+    response_headers.insert(header::ACCEPT_RANGES, "bytes".parse().unwrap());
+    if status == StatusCode::PARTIAL_CONTENT {
+        response_headers.insert(
+            header::CONTENT_RANGE,
+            format!("bytes {}-{}/{}", start, end, size)
+                .parse()
+                .unwrap(),
+        );
+    }
+    (status, response_headers, Body::from_stream(stream)).into_response()
 }
 
 fn is_masked_or_empty(s: &str) -> bool {
@@ -1446,15 +2882,59 @@ fn digest_hash(algo: &str, input: &str) -> String {
 
 /// Trigger TR-069 Connection Request (Summon) supporting No-Auth, Basic Auth, and HTTP Digest Auth (MD5 / MD5-sess / SHA-256).
 /// Handles Huawei Keep-Alive socket reuse, masked passwords, and anti-bruteforce nonce rotation.
+/// Adds per-URL in-flight guard + cooldown to avoid hammering an ONT into lockout.
 pub async fn summon_device(url: &str, username: &str, password: &str) -> Result<String, String> {
-    if url.trim().is_empty() {
+    let key = url.trim();
+    if key.is_empty() {
         return Err("ConnectionRequestURL kosong pada perangkat ini".to_string());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(7))
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let cooldown = summon_cooldown_secs();
+    {
+        let now = Instant::now();
+        let mut gates = SUMMON_GATES
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let gate = gates.entry(key.to_string()).or_default();
+        if gate.in_flight {
+            return Err("Summon sedang berjalan untuk perangkat ini — tunggu hingga selesai".to_string());
+        }
+        if let Some(until) = gate.cooldown_until {
+            if now < until {
+                let secs = until.duration_since(now).as_secs().max(1);
+                return Err(format!(
+                    "ONU sedang cooldown Connection Request ({} detik tersisa) — hindari lockout",
+                    secs
+                ));
+            }
+            gate.cooldown_until = None;
+        }
+        gate.in_flight = true;
+    }
+
+    let result = summon_device_inner(key, username, password).await;
+
+    let mut gates = SUMMON_GATES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Some(gate) = gates.get_mut(key) {
+        gate.in_flight = false;
+        gate.cooldown_until = if result.is_ok() || cooldown == 0 {
+            None
+        } else {
+            Some(Instant::now() + Duration::from_secs(cooldown))
+        };
+    }
+    result
+}
+
+async fn summon_device_inner(
+    url: &str,
+    username: &str,
+    password: &str,
+) -> Result<String, String> {
+    let client = summon_http_client();
 
     let resp = client
         .get(url)
@@ -1627,4 +3107,49 @@ fn extract_digest_field(header: &str, key: &str) -> Option<String> {
         pos = after_key;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_param_resolver_only_returns_cached_paths() {
+        let zte_pmap = HashMap::from([
+            (
+                "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName".to_string(),
+                "admin".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword".to_string(),
+                "secret".to_string(),
+            ),
+        ]);
+        let regular = resolve_regular_user_params("zte", &zte_pmap, "user", "pass");
+        assert_eq!(regular.len(), 2);
+        assert_eq!(
+            regular[0]["name"].as_str(),
+            Some("InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName")
+        );
+        assert!(!regular.iter().any(|v| v["name"]
+            .as_str()
+            .unwrap_or("")
+            .contains("X_TDTC")));
+
+        let empty: HashMap<String, String> = HashMap::new();
+        assert!(resolve_regular_user_params("zte", &empty, "u", "p").is_empty());
+        assert!(resolve_superuser_params("zte", &empty, "u", "p").is_empty());
+        assert!(resolve_superuser_params("huawei", &empty, "u", "p").is_empty());
+
+        let huawei_pmap = HashMap::from([(
+            "InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName".to_string(),
+            "admin".to_string(),
+        )]);
+        let super_params = resolve_superuser_params("huawei", &huawei_pmap, "root", "pw");
+        assert_eq!(super_params.len(), 1);
+        assert_eq!(
+            super_params[0]["name"].as_str(),
+            Some("InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName")
+        );
+    }
 }

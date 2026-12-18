@@ -2,7 +2,8 @@ import { $, api, toast } from '../core/api.js';
 import { checkAuth } from '../core/auth.js';
 import { applyLogo, resetLogoVisual, syncBranding } from '../core/branding.js';
 import { refresh } from '../core/actions.js';
-import { t } from '../core/i18n.js';
+import { localeCode, t } from '../core/i18n.js';
+import { formatDateTimeInZone, getTimezone, setTimezone, timezoneLabel } from '../core/time.js';
 import {
   findVendorProfile,
   populateVendorDialog,
@@ -98,13 +99,17 @@ export async function saveSettings() {
     toast(t('Autentikasi CWMP aktif: username dan password wajib diisi'), 'error');
     return { ok: false, error: t('Kredensial CWMP wajib diisi') };
   }
+  const cwmpRateLimitRaw = fieldValue('#s_cwmp_rate_limit', '1200').trim() || '1200';
+  if (!/^\d+$/.test(cwmpRateLimitRaw)) {
+    toast(t('Rate limit CWMP harus berupa angka bulat 0 atau lebih besar'), 'error');
+    return { ok: false, error: t('Rate limit CWMP tidak valid') };
+  }
 
   const body = {
     brand_name: fieldValue('#s_brand_name', 'Rust-ACS'),
     brand_subtitle: fieldValue('#s_brand_subtitle', 'Panel administrasi'),
+    timezone: fieldValue('#s_timezone', getTimezone()),
     auth_enabled: fieldValue('#s_auth_enabled', 'false'),
-    admin_user: fieldValue('#s_admin_user', 'admin'),
-    admin_pass: fieldValue('#s_admin_pass', 'admin123'),
     bulk_superuser_enabled: fieldValue('#s_su_enabled', 'false'),
     bulk_superuser_auto: isChecked('#s_su_auto') ? 'true' : 'false',
     bulk_superuser_target: fieldValue('#s_su_target', 'online'),
@@ -145,6 +150,7 @@ export async function saveSettings() {
     cwmp_auth_enabled: cwmpAuthEnabled,
     cwmp_auth_user: cwmpAuthUser,
     cwmp_auth_pass: cwmpAuthPass,
+    cwmp_rate_limit_per_device_per_min: cwmpRateLimitRaw,
   };
 
   const result = await api('/api/settings', {
@@ -152,8 +158,14 @@ export async function saveSettings() {
     body: JSON.stringify(body),
   });
 
-  if (result.ok) toast(t('Semua konfigurasi tersimpan'));
-  else toast(result.error || t('Gagal menyimpan pengaturan'), 'error');
+  if (result.ok) {
+    setTimezone(body.timezone);
+    const timezoneBadge = $('#timezoneBadge');
+    if (timezoneBadge) timezoneBadge.textContent = timezoneLabel(getTimezone());
+    toast(t('Semua konfigurasi tersimpan'));
+  } else {
+    toast(result.error || t('Gagal menyimpan pengaturan'), 'error');
+  }
 
   await syncBranding();
   await checkAuth();
@@ -219,6 +231,13 @@ function setVendorDialogError(message) {
 }
 
 export const settingsActions = {
+  'preview-timezone': (el) => {
+    const preview = $('#timezonePreview');
+    if (preview) {
+      preview.textContent = formatDateTimeInZone(new Date(), el.value, localeCode(), { withZone: true });
+    }
+  },
+
   'set-inform-interval': (el) => {
     const input = $('#s_inform_int');
     if (input) input.value = el.dataset.seconds || '60';

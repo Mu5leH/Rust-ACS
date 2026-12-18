@@ -4,6 +4,20 @@ import { refresh } from '../core/actions.js';
 import { t } from '../core/i18n.js';
 
 export const faultsActions = {
+  'filter-faults': async () => {
+    state.faultDevice = ($('#faultFilterDevice')?.value || '').trim();
+    state.faultCode = $('#faultFilterCode')?.value || '';
+    state.faultPage = 1;
+    await refresh();
+  },
+
+  'reset-fault-filters': async () => {
+    state.faultDevice = '';
+    state.faultCode = '';
+    state.faultPage = 1;
+    await refresh();
+  },
+
   'clear-faults': async () => {
     if (!confirm(t('Hapus semua riwayat fault?'))) return;
 

@@ -1,6 +1,6 @@
 [package]
 name = "rust-acs"
-version = "0.1.9"
+version = "1.0.0"
 edition = "2021"
 description = "Rust-ACS / Core TR-069 CWMP ACS Server in Pure Rust with ONT Vendor Profiles and GenieACS-Compatible NBI API"
 authors = ["Fajri Yandi"]
@@ -26,6 +26,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 base64 = "0.22"
 regex = "1"
+futures-util = "0.3"
 
 [profile.release]
 opt-level = "s"

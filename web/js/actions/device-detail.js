@@ -71,6 +71,108 @@ function watchPingDiagnostics(id, taskId, count = 4) {
   setTimeout(poll, 3000);
 }
 
+function watchTracerouteDiagnostics(id, taskId, host) {
+  let attempts = 0;
+  let taskProcessed = !taskId;
+  const maxAttempts = 45;
+
+  const poll = async () => {
+    if (state.page !== 'detail' || state.deviceId !== id) return;
+    attempts += 1;
+    try {
+      const response = await api(`/api/devices/${encodeURIComponent(id)}`);
+      const device = response.device;
+      const params = response.parameters || [];
+      const tasks = response.tasks || [];
+      const prefix = device?.data_model === 'TR-181'
+        ? 'Device.IP.Diagnostics.TraceRoute'
+        : 'InternetGatewayDevice.TraceRouteDiagnostics';
+
+      if (!taskProcessed) {
+        const task = tasks.find((item) => item.id === taskId);
+        if (!task || task.status === 'pending' || task.status === 'running') {
+          if (attempts < maxAttempts) setTimeout(poll, 2000);
+          else refreshIfDetail(0);
+          return;
+        }
+        taskProcessed = true;
+        if (task.status === 'failed' || task.status === 'cancelled' || (task.result || '').startsWith('Skipped')) {
+          await refresh();
+          toast(task.result || task.last_error || t('Traceroute gagal'), 'error');
+          return;
+        }
+      }
+
+      const diagnosticsState = params.find((p) => p.path === `${prefix}.DiagnosticsState`)?.value || '';
+      if (diagnosticsState && diagnosticsState.toLowerCase() !== 'requested') {
+        await refresh();
+        toast(
+          diagnosticsState.toLowerCase() === 'complete'
+            ? t('Traceroute ke {host} selesai', { host })
+            : t('Traceroute berstatus {status}', { status: diagnosticsState }),
+          diagnosticsState.toLowerCase() === 'complete' ? 'info' : 'error'
+        );
+        return;
+      }
+    } catch (error) {
+      console.error(error);
+    }
+    if (attempts < maxAttempts) setTimeout(poll, 2000);
+    else refreshIfDetail(0);
+  };
+  setTimeout(poll, 3000);
+}
+
+async function openFirmwareDialog(id) {
+  const dialog = $('#firmwareDialog');
+  if (!dialog) {
+    const url = prompt(t('Masukkan URL HTTP file firmware (.bin / .img):'));
+    if (!url) return;
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/download`, {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+    toast(result.ok
+      ? t('Push firmware dikirim: {summon}', { summon: result.summon || 'OK' })
+      : (result.error || t('Push firmware gagal')), result.ok ? 'info' : 'error');
+    return;
+  }
+
+  dialog.dataset.deviceId = id;
+  const target = $('#firmwareDialogTarget');
+  if (target) target.textContent = t('Perangkat: {label}', { label: id });
+  const errorEl = $('#firmwareDialogError');
+  if (errorEl) errorEl.textContent = '';
+  const select = $('#fw_file_id');
+  const urlInput = $('#fw_url');
+  if (urlInput) urlInput.value = '';
+  if (select) {
+    select.innerHTML = `<option value="">${t('— Pilih file firmware di ACS —')}</option>`;
+    try {
+      const files = await api('/api/acs/files');
+      for (const file of (Array.isArray(files) ? files : [])) {
+        const option = document.createElement('option');
+        option.value = file._id;
+        const size = Number(file.size || 0);
+        option.textContent = `${file._id} · ${file.file_type || '-'} · ${size} B`;
+        select.appendChild(option);
+      }
+    } catch (_) {}
+  }
+  dialog.onclick = (event) => {
+    if (event.target === dialog) closeFirmwareDialog();
+  };
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+}
+
+function closeFirmwareDialog() {
+  const dialog = $('#firmwareDialog');
+  if (!dialog) return;
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
 async function refreshDevice(id) {
   const result = await api(`/api/devices/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
   toast(result.ok
@@ -546,6 +648,98 @@ export const deviceDetailActions = {
     }
   },
 
+  'run-traceroute': async (el) => {
+    const id = el.dataset.id;
+    const host = ($('#tr_host')?.value || '8.8.8.8').trim();
+    const maxHops = parseInt($('#tr_hops')?.value || '30', 10);
+    const tries = parseInt($('#tr_tries')?.value || '3', 10);
+    const timeoutMs = parseInt($('#tr_timeout')?.value || '5000', 10);
+    if (!host) {
+      toast(t('Host tujuan traceroute wajib diisi'), 'error');
+      return;
+    }
+    toast(t('Menjalankan traceroute ke {host} dari ONT...', { host }));
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/traceroute`, {
+      method: 'POST',
+      body: JSON.stringify({
+        host,
+        max_hops: Number.isFinite(maxHops) ? maxHops : 30,
+        tries: Number.isFinite(tries) ? tries : 3,
+        timeout_ms: Number.isFinite(timeoutMs) ? timeoutMs : 5000,
+      }),
+    });
+    if (result.ok) {
+      toast(t('Traceroute dikirim ({summon}). Menunggu hasil diagnostik...', { summon: result.summon || 'OK' }));
+      watchTracerouteDiagnostics(id, result.task_id, host);
+    } else {
+      toast(result.error || t('Traceroute gagal'), 'error');
+    }
+  },
+
+  'cancel-task': async (el) => {
+    const id = el.dataset.id;
+    if (!id) return;
+    if (!confirm(t('Batalkan task ini?'))) return;
+    const result = await api(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (result.ok) {
+      toast(t('Task dibatalkan'));
+      await refresh();
+    } else {
+      toast(result.error || t('Gagal membatalkan task'), 'error');
+    }
+  },
+
+  'clear-device-tasks': async (el) => {
+    const id = el.dataset.id;
+    if (!id) return;
+    if (!confirm(t('Batalkan semua task pending untuk perangkat ini?'))) return;
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/tasks/clear`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    if (result.ok) {
+      toast(t('{count} task pending dibatalkan', { count: result.cancelled ?? 0 }));
+      await refresh();
+    } else {
+      toast(result.error || t('Gagal membersihkan task'), 'error');
+    }
+  },
+
+  'save-param-attributes': async (el) => {
+    const id = el.dataset.id;
+    const path = ($('#attr_path')?.value || '').trim();
+    if (!path) {
+      toast(t('Parameter Path wajib diisi'), 'error');
+      $('#attr_path')?.focus();
+      return;
+    }
+    const notification = parseInt($('#attr_notification')?.value || '0', 10) || 0;
+    const notificationChange = Boolean($('#attr_change')?.checked);
+    const accessList = ($('#attr_access')?.value || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const result = await api(`/api/devices/${encodeURIComponent(id)}/attributes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        summon: true,
+        attributes: {
+          [path]: {
+            notification,
+            notificationChange,
+            accessList,
+          },
+        },
+      }),
+    });
+    if (result.ok) {
+      toast(t('SetParameterAttributes dikirim: {summon}', { summon: result.summon || 'OK' }));
+      refreshIfDetail(4000);
+    } else {
+      toast(result.error || t('Gagal mengirim SetParameterAttributes'), 'error');
+    }
+  },
+
   'add-tag': (el) => addTag(el.dataset.id),
 
   'remove-tag': async (el) => {
@@ -575,18 +769,39 @@ export const deviceDetailActions = {
   },
 
   'push-firmware': async (el) => {
-    const id = el.dataset.id;
-    const url = prompt(t('Masukkan URL HTTP file firmware (.bin / .img):'), 'http://192.168.8.8:7557/files/');
-    if (!url) return;
+    await openFirmwareDialog(el.dataset.id);
+  },
 
+  'close-firmware-dialog': () => {
+    closeFirmwareDialog();
+  },
+
+  'submit-push-firmware': async () => {
+    const dialog = $('#firmwareDialog');
+    const id = dialog?.dataset.deviceId;
+    const errorEl = $('#firmwareDialogError');
+    if (!id) return;
+    const fileId = ($('#fw_file_id')?.value || '').trim();
+    const url = ($('#fw_url')?.value || '').trim();
+    if (!fileId && !url) {
+      if (errorEl) errorEl.textContent = t('Pilih file firmware di ACS atau isi URL manual');
+      return;
+    }
+    if (errorEl) errorEl.textContent = '';
+    const payload = fileId ? { file_id: fileId } : { url };
     const result = await api(`/api/devices/${encodeURIComponent(id)}/download`, {
       method: 'POST',
-      body: JSON.stringify({ url }),
+      body: JSON.stringify(payload),
     });
-
-    toast(result.ok
-      ? t('Push firmware dikirim: {summon}', { summon: result.summon || 'OK' })
-      : (result.error || t('Push firmware gagal')), result.ok ? 'info' : 'error');
+    if (result.ok) {
+      closeFirmwareDialog();
+      toast(t('Push firmware dikirim: {summon}', { summon: result.summon || 'OK' }));
+      refreshIfDetail(4000);
+    } else if (errorEl) {
+      errorEl.textContent = result.error || t('Push firmware gagal');
+    } else {
+      toast(result.error || t('Push firmware gagal'), 'error');
+    }
   },
 
   'reboot-device': async (el) => {

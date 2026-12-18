@@ -96,9 +96,15 @@
   border-radius: 999px;
 }
 
-.detail-status.online {
+.detail-status.online,
+.detail-status.active {
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+.detail-status.stale {
+  color: var(--warn);
+  background: var(--warn-soft, rgba(245, 158, 11, 0.14));
 }
 
 .detail-status.offline {

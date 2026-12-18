@@ -1,6 +1,6 @@
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
-import { t } from '../core/i18n.js';
+import { formatDateTime, t } from '../core/i18n.js';
 import { renderPagination } from '../core/pagination.js';
 import { state } from '../core/state.js';
 import { esc } from '../core/utils.js';
@@ -66,7 +66,13 @@ function renderFaultDetail(detail, hasParams) {
 }
 
 export async function renderFaults(view) {
-  const pageData = await api(`/api/faults?page=${state.faultPage}&limit=${state.faultLimit}`);
+  const params = new URLSearchParams({
+    page: String(state.faultPage),
+    limit: String(state.faultLimit),
+  });
+  if (state.faultDevice && state.faultDevice.trim()) params.set('device_id', state.faultDevice.trim());
+  if (state.faultCode && state.faultCode.trim()) params.set('code', state.faultCode.trim());
+  const pageData = await api(`/api/faults?${params.toString()}`);
   const list = pageData.items || [];
   const total = pageData.total || 0;
   state.faultPage = pageData.page || 1;
@@ -75,8 +81,12 @@ export async function renderFaults(view) {
     const entries = parseFaultDetail(fault.detail);
     return `
     <tr>
-      <td class="mono">${esc(fault.created_at)}</td>
-      <td class="mono wrap-anywhere">${esc(fault.device_id)}</td>
+      <td class="mono">${esc(formatDateTime(fault.created_at))}</td>
+      <td>
+        <button type="button" class="table-link mono" data-action="open-device" data-id="${esc(fault.device_id)}">
+          ${esc(fault.device_id)}
+        </button>
+      </td>
       <td><span class="tag tag-off">${esc(fault.code)}</span></td>
       <td class="wrap">
         <div class="fault-message">
@@ -113,6 +123,28 @@ export async function renderFaults(view) {
             : ''}
         </div>
       </header>
+
+      <section class="panel">
+        <div class="panel-body">
+          <div class="row-wrap">
+            <input
+              id="faultFilterDevice"
+              class="input-search"
+              type="search"
+              placeholder="${t('Filter Device ID / serial...')}"
+              value="${esc(state.faultDevice || '')}"
+              data-change="filter-faults">
+            <select id="faultFilterCode" class="input-compact" data-change="filter-faults" aria-label="${t('Filter kode fault')}">
+              <option value="">${t('Semua kode fault')}</option>
+              ${['9001', '9002', '9003', '9004', '9005', '9006', '9007', '9010', '9800'].map((code) => `
+                <option value="${code}" ${state.faultCode === code ? 'selected' : ''}>${code}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="reset-fault-filters">
+              ${t('Reset filter')}
+            </button>
+          </div>
+        </div>
+      </section>
 
       <section class="panel panel-flush">
         ${total === 0

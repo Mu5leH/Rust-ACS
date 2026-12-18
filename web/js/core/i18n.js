@@ -4,6 +4,7 @@ import { en as deviceEn } from './locales/device.js';
 import { en as settingsEn } from './locales/settings.js';
 import { en as actionsEn } from './locales/actions.js';
 import { en as serverEn, patterns as serverPatterns } from './locales/server.js';
+import { formatDateTimeInZone, getTimezone } from './time.js';
 
 export const SUPPORTED_LANGUAGES = ['id', 'en'];
 export const LANGUAGE_STORAGE_KEY = 'rust_acs_lang';
@@ -106,11 +107,12 @@ export function localeCode() {
   return currentLanguage === 'en' ? 'en-US' : 'id-ID';
 }
 
-export function formatDateTime(value) {
-  if (!value) return '-';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleString(localeCode());
+export function formatDateTime(value, options = {}) {
+  return formatDateTimeInZone(value, getTimezone(), localeCode(), options);
+}
+
+export function formatClock(value = new Date()) {
+  return formatDateTimeInZone(value, getTimezone(), localeCode(), { withZone: true });
 }
 
 export function initI18n() {

@@ -2,6 +2,7 @@ import { $, api } from './api.js';
 import { icon } from './icons.js';
 import { esc } from './utils.js';
 import { t } from './i18n.js';
+import { setTimezone } from './time.js';
 
 function tokenize(value) {
   return String(value || '')
@@ -24,7 +25,8 @@ function cleanSubtitle(brandName, subtitle) {
 }
 
 export async function syncBranding() {
-  const settings = await api('/api/settings');
+  const settings = await api('/api/branding');
+  if (settings.timezone) setTimezone(settings.timezone);
   const brandName = String(settings.brand_name || 'Rust-ACS').trim();
   const brandSubtitle = cleanSubtitle(brandName, settings.brand_subtitle);
 

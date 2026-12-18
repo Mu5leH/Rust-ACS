@@ -1,9 +1,9 @@
 use anyhow::Result;
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use time::{format_description::well_known::Rfc3339, Duration as TimeDuration, OffsetDateTime};
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, params_from_iter, Connection};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -60,6 +60,80 @@ pub fn now_rfc3339() -> String {
     OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .unwrap_or_default()
+}
+
+fn now_after(seconds: i64) -> String {
+    (OffsetDateTime::now_utc() + TimeDuration::seconds(seconds))
+        .format(&Rfc3339)
+        .unwrap_or_default()
+}
+
+/// Existing installations were created before task retry/timeout columns were
+/// introduced. Keep the migration idempotent so both fresh and upgraded DBs
+/// end up with the same task schema.
+fn ensure_task_columns(conn: &Connection) -> Result<()> {
+    let mut existing: HashSet<String> = HashSet::new();
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        for row in rows {
+            existing.insert(row?);
+        }
+    }
+
+    let columns: &[(&str, &str)] = &[
+        ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("max_attempts", "INTEGER NOT NULL DEFAULT 3"),
+        ("next_retry_at", "TEXT"),
+        ("claimed_at", "TEXT"),
+        ("last_error", "TEXT NOT NULL DEFAULT ''"),
+    ];
+    for (name, ddl) in columns {
+        if !existing.contains(*name) {
+            conn.execute_batch(&format!("ALTER TABLE tasks ADD COLUMN {} {}", name, ddl))?;
+        }
+    }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_tasks_pending_retry \
+             ON tasks(device_id, status, next_retry_at, created_at);
+         CREATE INDEX IF NOT EXISTS idx_tasks_running_claimed \
+             ON tasks(status, claimed_at);
+         -- These two legacy indexes are redundant/unused and consume hundreds of MB
+         -- on large installations: PK (device_id, path) already covers device lookups,
+         -- and all path searches are scoped by device_id.
+         DROP INDEX IF EXISTS idx_device_params_dev;
+         DROP INDEX IF EXISTS idx_device_params_path;",
+    )?;
+    Ok(())
+}
+
+/// Seed the first admin account from legacy settings when the users table is empty.
+fn ensure_users_seed(conn: &Connection) -> Result<()> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+    if count > 0 {
+        return Ok(());
+    }
+    let read_setting = |key: &str| -> Option<String> {
+        conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    };
+    let username = read_setting("admin_user")
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "admin".to_string());
+    let password = read_setting("admin_pass")
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "admin123".to_string());
+    conn.execute(
+        "INSERT OR IGNORE INTO users (username, display_name, password, role, enabled) \
+         VALUES (?1, 'Administrator', ?2, 'admin', 1)",
+        params![username.trim(), crate::util::hash_password(&password)],
+    )?;
+    Ok(())
 }
 
 pub fn is_recent_rfc3339(ts: &str, max_age_seconds: i64) -> bool {
@@ -164,6 +238,12 @@ pub struct ParamRecord {
     pub value: String,
     pub param_type: String,
     pub updated_at: String,
+    #[serde(default = "default_true_param")]
+    pub writable: bool,
+}
+
+fn default_true_param() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,6 +254,48 @@ pub struct TaskRecord {
     pub payload: String,
     pub status: String,
     pub result: String,
+    pub created_at: String,
+    pub attempts: i64,
+    pub max_attempts: i64,
+    pub last_error: String,
+    pub next_retry_at: Option<String>,
+    pub updated_at: String,
+}
+
+fn map_task_row(r: &rusqlite::Row) -> rusqlite::Result<TaskRecord> {
+    Ok(TaskRecord {
+        id: r.get(0)?,
+        device_id: r.get(1)?,
+        task_type: r.get(2)?,
+        payload: r.get(3)?,
+        status: r.get(4)?,
+        result: r.get(5)?,
+        created_at: r.get(6)?,
+        attempts: r.get(7)?,
+        max_attempts: r.get(8)?,
+        last_error: r.get(9)?,
+        next_retry_at: r.get(10)?,
+        updated_at: r.get(11)?,
+    })
+}
+
+const TASK_COLUMNS: &str = "id, device_id, task_type, payload, status, result, created_at, \
+    attempts, max_attempts, last_error, next_retry_at, updated_at";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceRuntimeMeta {
+    pub pending_tasks: i64,
+    pub last_cwmp_request: String,
+    pub periodic_inform_interval: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CwmpRequestRecord {
+    pub id: String,
+    pub device_id: String,
+    pub method: String,
+    pub outcome: String,
+    pub duration_ms: i64,
     pub created_at: String,
 }
 
@@ -186,6 +308,25 @@ pub struct FaultRecord {
     pub message: String,
     pub detail: String,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserRecord {
+    pub username: String,
+    pub display_name: String,
+    pub role: String,
+    pub enabled: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct UserAuth {
+    pub username: String,
+    pub display_name: String,
+    pub role: String,
+    pub password: String,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -328,23 +469,46 @@ fn map_device_row(r: &rusqlite::Row) -> rusqlite::Result<DeviceRecord> {
 }
 
 fn device_filter_counts(conn: &Connection, thresholds: RxThresholds) -> Result<HashMap<String, i64>> {
-    let (total, online, offline, crit): (i64, i64, i64, i64) = conn.query_row(
-        &format!(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN {ONLINE_WINDOW_SQL} THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN last_inform = '' OR julianday(last_inform) IS NULL \
-                        OR julianday(last_inform) < julianday('now','-10 minutes') THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN rx_power IS NOT NULL AND rx_power <= ?1 THEN 1 ELSE 0 END), 0)
-             FROM devices"
-        ),
-        params![thresholds.alarm],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    let (total, online, offline, active, stale, crit): (i64, i64, i64, i64, i64, i64) =
+        conn.query_row(
+            &format!(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(CASE WHEN {ONLINE_WINDOW_SQL} THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN last_inform = '' OR julianday(last_inform) IS NULL \
+                            OR julianday(last_inform) < julianday('now','-10 minutes') THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN last_inform != '' AND julianday(last_inform) IS NOT NULL \
+                            AND julianday(last_inform) >= julianday('now','-2 minutes') THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN last_inform != '' AND julianday(last_inform) IS NOT NULL \
+                            AND julianday(last_inform) < julianday('now','-2 minutes') \
+                            AND julianday(last_inform) >= julianday('now','-10 minutes') THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN rx_power IS NOT NULL AND rx_power <= ?1 THEN 1 ELSE 0 END), 0)
+                 FROM devices"
+            ),
+            params![thresholds.alarm],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
+    let pending_devices: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT device_id) FROM tasks WHERE status = 'pending'",
+        [],
+        |r| r.get(0),
     )?;
 
     let mut counts = HashMap::new();
     counts.insert("all".to_string(), total);
     counts.insert("online".to_string(), online);
     counts.insert("offline".to_string(), offline);
+    counts.insert("active".to_string(), active);
+    counts.insert("stale".to_string(), stale);
+    counts.insert("pending".to_string(), pending_devices);
     counts.insert("crit".to_string(), crit);
 
     for key in ["zte", "ciot", "huawei", "zicg", "nokia", "fiberhome"] {
@@ -364,6 +528,8 @@ impl Db {
     pub fn open(path: &str) -> Result<Self> {
         let conn = open_connection(path)?;
         conn.execute_batch(INIT_SQL)?;
+        ensure_task_columns(&conn)?;
+        ensure_users_seed(&conn)?;
         let max = std::env::var("DB_POOL_SIZE")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
@@ -551,7 +717,7 @@ impl Db {
     pub fn get_device_params_list(&self, device_id: &str) -> Result<Vec<ParamRecord>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT path, value, param_type, updated_at FROM device_parameters WHERE device_id = ?1 ORDER BY path ASC",
+            "SELECT path, value, param_type, updated_at, writable FROM device_parameters WHERE device_id = ?1 ORDER BY path ASC",
         )?;
         let rows = stmt.query_map(params![device_id], |r| {
             Ok(ParamRecord {
@@ -559,6 +725,7 @@ impl Db {
                 value: r.get(1)?,
                 param_type: r.get(2)?,
                 updated_at: r.get(3)?,
+                writable: r.get::<_, i64>(4)? != 0,
             })
         })?;
         let mut out = Vec::new();
@@ -607,11 +774,12 @@ impl Db {
                 value: r.get(1)?,
                 param_type: r.get(2)?,
                 updated_at: r.get(3)?,
+                writable: r.get::<_, i64>(4)? != 0,
             })
         };
         let mut items = Vec::new();
         if q.is_empty() {
-            let sql = "SELECT path, value, param_type, updated_at FROM device_parameters \
+            let sql = "SELECT path, value, param_type, updated_at, writable FROM device_parameters \
                        WHERE device_id = ?1 ORDER BY path ASC LIMIT ?2 OFFSET ?3";
             let mut stmt = conn.prepare(sql)?;
             let rows = stmt.query_map(params![device_id, limit as i64, offset], map_row)?;
@@ -619,7 +787,7 @@ impl Db {
                 items.push(row?);
             }
         } else {
-            let sql = "SELECT path, value, param_type, updated_at FROM device_parameters \
+            let sql = "SELECT path, value, param_type, updated_at, writable FROM device_parameters \
                        WHERE device_id = ?1 AND (lower(path) LIKE ?2 OR lower(value) LIKE ?2) \
                        ORDER BY path ASC LIMIT ?3 OFFSET ?4";
             let mut stmt = conn.prepare(sql)?;
@@ -702,6 +870,18 @@ impl Db {
             "offline" => clauses.push(format!(
                 "(last_inform = '' OR julianday(last_inform) IS NULL OR julianday(last_inform) < julianday('now','-10 minutes'))"
             )),
+            "active" => clauses.push(
+                "(last_inform != '' AND julianday(last_inform) IS NOT NULL AND julianday(last_inform) >= julianday('now','-2 minutes'))"
+                    .to_string(),
+            ),
+            "stale" => clauses.push(
+                "(last_inform != '' AND julianday(last_inform) IS NOT NULL AND julianday(last_inform) < julianday('now','-2 minutes') AND julianday(last_inform) >= julianday('now','-10 minutes'))"
+                    .to_string(),
+            ),
+            "pending" => clauses.push(
+                "EXISTS (SELECT 1 FROM tasks t WHERE t.device_id = devices.id AND t.status = 'pending')"
+                    .to_string(),
+            ),
             "crit" | "critical" => {
                 clauses.push("(rx_power IS NOT NULL AND rx_power <= ?)".to_string());
                 values.push(SqlValue::Real(thresholds.alarm));
@@ -800,6 +980,89 @@ impl Db {
         }
     }
 
+    pub fn device_runtime_meta(&self, ids: &[String]) -> Result<HashMap<String, DeviceRuntimeMeta>> {
+        let mut out: HashMap<String, DeviceRuntimeMeta> = ids
+            .iter()
+            .map(|id| {
+                (
+                    id.clone(),
+                    DeviceRuntimeMeta {
+                        pending_tasks: 0,
+                        last_cwmp_request: String::new(),
+                        periodic_inform_interval: None,
+                    },
+                )
+            })
+            .collect();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.conn();
+        let placeholders = std::iter::repeat("?")
+            .take(ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let params_values: Vec<SqlValue> = ids
+            .iter()
+            .map(|id| SqlValue::Text(id.clone()))
+            .collect();
+        {
+            let sql = format!(
+                "SELECT device_id, COUNT(*) FROM tasks
+                 WHERE status = 'pending' AND device_id IN ({placeholders})
+                 GROUP BY device_id"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(
+                params_from_iter(params_values.iter()),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )?;
+            for row in rows {
+                let (id, count) = row?;
+                if let Some(meta) = out.get_mut(&id) {
+                    meta.pending_tasks = count;
+                }
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT device_id, MAX(created_at) FROM cwmp_request_log
+                 WHERE device_id IN ({placeholders})
+                 GROUP BY device_id"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(params_values.iter()), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
+            for row in rows {
+                let (id, last) = row?;
+                if let Some(meta) = out.get_mut(&id) {
+                    meta.last_cwmp_request = last.unwrap_or_default();
+                }
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT device_id, value FROM device_parameters
+                 WHERE device_id IN ({placeholders})
+                   AND path LIKE '%.ManagementServer.PeriodicInformInterval'"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(params_values.iter()), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, value) = row?;
+                if let Some(meta) = out.get_mut(&id) {
+                    if meta.periodic_inform_interval.is_none() {
+                        meta.periodic_inform_interval = value.trim().parse::<i64>().ok();
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn delete_device_params_prefix(&self, device_id: &str, prefix: &str) -> Result<usize> {
         let conn = self.conn();
         let deleted = conn.execute(
@@ -829,99 +1092,350 @@ impl Db {
 
     pub fn enqueue_task(&self, device_id: &str, task_type: &str, payload: &serde_json::Value) -> Result<String> {
         let conn = self.conn();
+        let max_pending = std::env::var("CWMP_MAX_PENDING_TASKS_PER_DEVICE")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .map(|v| v.clamp(1, 10000))
+            .unwrap_or(200);
+        let pending_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE device_id = ?1 AND status = 'pending'",
+            params![device_id],
+            |r| r.get(0),
+        )?;
+        if pending_count >= max_pending {
+            anyhow::bail!(
+                "Antrean task perangkat penuh (maksimal {} task pending)",
+                max_pending
+            );
+        }
         let tid = uuid::Uuid::new_v4().to_string();
         let now = now_rfc3339();
+        let max_attempts = payload
+            .get("max_attempts")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(3)
+            .clamp(1, 10);
         conn.execute(
-            "INSERT INTO tasks (id, device_id, task_type, payload, status, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?5)",
-            params![tid, device_id, task_type, payload.to_string(), now],
+            "INSERT INTO tasks (
+                id, device_id, task_type, payload, status, result,
+                attempts, max_attempts, next_retry_at, claimed_at, last_error,
+                created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, 'pending', '', 0, ?5, NULL, NULL, '', ?6, ?6)",
+            params![tid, device_id, task_type, payload.to_string(), max_attempts, now],
         )?;
         Ok(tid)
     }
 
+    /// Atomically claim the next runnable task for a device. Using a single
+    /// `UPDATE ... RETURNING` prevents two concurrent CWMP sessions from
+    /// dispatching the same task twice.
     pub fn pop_next_pending_task(&self, device_id: &str) -> Result<Option<TaskRecord>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, device_id, task_type, payload, status, result, created_at
-             FROM tasks WHERE device_id = ?1 AND status = 'pending'
-             ORDER BY created_at ASC LIMIT 1",
-        )?;
-        let task = stmt
-            .query_row(params![device_id], |r| {
-                Ok(TaskRecord {
-                    id: r.get(0)?,
-                    device_id: r.get(1)?,
-                    task_type: r.get(2)?,
-                    payload: r.get(3)?,
-                    status: r.get(4)?,
-                    result: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            })
-            .ok();
-        if let Some(ref t) = task {
-            conn.execute(
-                "UPDATE tasks SET status = 'running', updated_at = ?1 WHERE id = ?2",
-                params![now_rfc3339(), t.id],
-            )?;
-        }
+        let now = now_rfc3339();
+        let task = conn
+            .query_row(
+                "UPDATE tasks
+                 SET status = 'running', claimed_at = ?1, updated_at = ?1
+                 WHERE id = (
+                     SELECT id FROM tasks
+                     WHERE device_id = ?2
+                       AND status = 'pending'
+                       AND (next_retry_at IS NULL OR next_retry_at <= ?1)
+                     ORDER BY created_at ASC
+                     LIMIT 1
+                 )
+                 RETURNING id, device_id, task_type, payload, status, result, created_at,
+                           attempts, max_attempts, last_error, next_retry_at, updated_at",
+                params![now, device_id],
+                map_task_row,
+            )
+            .optional()?;
         Ok(task)
     }
 
     pub fn finish_task(&self, task_id: &str, status: &str, result: &str) -> Result<()> {
         let conn = self.conn();
+        // Only a task that is currently running may transition to done/failed.
+        // This prevents a late CPE response from overwriting a task that was
+        // already timed out and requeued by the background sweeper.
         conn.execute(
-            "UPDATE tasks SET status = ?1, result = ?2, updated_at = ?3 WHERE id = ?4",
+            "UPDATE tasks
+             SET status = ?1, result = ?2, last_error = '', claimed_at = NULL,
+                 next_retry_at = NULL, updated_at = ?3
+             WHERE id = ?4 AND status = 'running'",
             params![status, result, now_rfc3339(), task_id],
         )?;
         // Auto-prune riwayat task selesai di luar 500 terbaru agar DB SQLite selalu ramping & cepat
         let _ = conn.execute(
-            "DELETE FROM tasks WHERE status IN ('done','failed') AND id NOT IN (
-                SELECT id FROM tasks WHERE status IN ('done','failed') ORDER BY updated_at DESC LIMIT 500
+            "DELETE FROM tasks WHERE status IN ('done','failed','cancelled') AND id NOT IN (
+                SELECT id FROM tasks WHERE status IN ('done','failed','cancelled') ORDER BY updated_at DESC LIMIT 500
             )",
             [],
         );
         Ok(())
     }
 
+    /// Update the result/status of a task that may already be finished, e.g.
+    /// `TransferComplete` arriving after `DownloadResponse` marked it done.
+    pub fn record_task_result(&self, task_id: &str, status: &str, result: &str) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE tasks
+             SET status = ?1, result = ?2, last_error = '', claimed_at = NULL,
+                 next_retry_at = NULL, updated_at = ?3
+             WHERE id = ?4",
+            params![status, result, now_rfc3339(), task_id],
+        )?;
+        let _ = conn.execute(
+            "DELETE FROM tasks WHERE status IN ('done','failed','cancelled') AND id NOT IN (
+                SELECT id FROM tasks WHERE status IN ('done','failed','cancelled') ORDER BY updated_at DESC LIMIT 500
+            )",
+            [],
+        );
+        Ok(())
+    }
+
+    /// Cancel a non-terminal task (pending/running/waiting_transfer). Returns
+    /// true if a row was actually cancelled.
+    pub fn cancel_task(&self, task_id: &str) -> Result<bool> {
+        let conn = self.conn();
+        let changed = conn.execute(
+            "UPDATE tasks
+             SET status = 'cancelled', result = 'Dibatalkan admin', last_error = '',
+                 claimed_at = NULL, next_retry_at = NULL, updated_at = ?1
+             WHERE id = ?2 AND status IN ('pending','running','waiting_transfer')",
+            params![now_rfc3339(), task_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Cancel all pending tasks for a device. Running tasks are left alone so
+    /// in-flight CWMP responses can finish cleanly.
+    pub fn cancel_pending_tasks(&self, device_id: &str) -> Result<usize> {
+        let conn = self.conn();
+        let changed = conn.execute(
+            "UPDATE tasks
+             SET status = 'cancelled', result = 'Dibatalkan admin (clear pending)',
+                 last_error = '', claimed_at = NULL, next_retry_at = NULL, updated_at = ?1
+             WHERE device_id = ?2 AND status = 'pending'",
+            params![now_rfc3339(), device_id],
+        )?;
+        Ok(changed)
+    }
+
+    /// Fail waiting transfer tasks for a device. Used when a CPE reports a
+    /// reboot before sending TransferComplete.
+    pub fn fail_waiting_transfers(&self, device_id: &str, result: &str) -> Result<usize> {
+        let conn = self.conn();
+        let changed = conn.execute(
+            "UPDATE tasks
+             SET status = 'failed', result = ?1, last_error = ?1,
+                 claimed_at = NULL, next_retry_at = NULL, updated_at = ?2
+             WHERE device_id = ?3
+               AND status = 'waiting_transfer'
+               AND task_type IN ('download', 'schedule_download')",
+            params![result, now_rfc3339(), device_id],
+        )?;
+        Ok(changed)
+    }
+
+    pub fn task_status_counts(&self) -> Result<HashMap<String, i64>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT status, COUNT(*) FROM tasks GROUP BY status")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let (status, count) = row?;
+            map.insert(status, count);
+        }
+        Ok(map)
+    }
+
+    pub fn update_task_payload(&self, task_id: &str, payload: &serde_json::Value) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE tasks SET payload = ?1, updated_at = ?2 WHERE id = ?3",
+            params![payload.to_string(), now_rfc3339(), task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Store writability metadata discovered via GetParameterNamesResponse
+    /// without overwriting already cached parameter values.
+    pub fn upsert_device_param_metadata(
+        &self,
+        device_id: &str,
+        entries: &[(String, bool)],
+    ) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let now = now_rfc3339();
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO device_parameters (device_id, path, value, param_type, writable, updated_at)
+                 VALUES (?1, ?2, '', 'xsd:string', ?3, ?4)
+                 ON CONFLICT(device_id, path) DO UPDATE SET writable = excluded.writable",
+            )?;
+            for (path, writable) in entries {
+                if path.trim().is_empty() {
+                    continue;
+                }
+                stmt.execute(params![device_id, path, if *writable { 1 } else { 0 }, now])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Requeue a task after a transient fault/timeout. The task becomes failed
+    /// once its retry budget is exhausted. Backoff is 15s, 30s, then 60s.
+    pub fn retry_task(&self, task_id: &str, error: &str) -> Result<()> {
+        let conn = self.conn();
+        let now = now_rfc3339();
+        conn.execute(
+            "UPDATE tasks
+             SET status = CASE WHEN attempts + 1 >= max_attempts THEN 'failed' ELSE 'pending' END,
+                 result = CASE WHEN attempts + 1 >= max_attempts THEN ?1 ELSE result END,
+                 last_error = ?1,
+                 attempts = attempts + 1,
+                 next_retry_at = CASE
+                     WHEN attempts + 1 >= max_attempts THEN NULL
+                     WHEN attempts = 0 THEN ?2
+                     WHEN attempts = 1 THEN ?3
+                     ELSE ?4
+                 END,
+                 claimed_at = NULL,
+                 updated_at = ?5
+             WHERE id = ?6 AND status = 'running'",
+            params![
+                error,
+                now_after(15),
+                now_after(30),
+                now_after(60),
+                now,
+                task_id
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Requeue tasks that were dispatched but never answered by the CPE.
+    pub fn timeout_stale_tasks(&self, timeout_secs: i64) -> Result<usize> {
+        let conn = self.conn();
+        let now = now_rfc3339();
+        let cutoff = now_after(-timeout_secs.max(1));
+        let changed = conn.execute(
+            "UPDATE tasks
+             SET status = CASE WHEN attempts + 1 >= max_attempts THEN 'failed' ELSE 'pending' END,
+                 result = CASE WHEN attempts + 1 >= max_attempts THEN ?1 ELSE result END,
+                 last_error = ?1,
+                 attempts = attempts + 1,
+                 next_retry_at = CASE
+                     WHEN attempts + 1 >= max_attempts THEN NULL
+                     WHEN attempts = 0 THEN ?2
+                     WHEN attempts = 1 THEN ?3
+                     ELSE ?4
+                 END,
+                 claimed_at = NULL,
+                 updated_at = ?5
+             WHERE status = 'running'
+               AND claimed_at IS NOT NULL
+               AND claimed_at < ?6",
+            params![
+                "Timeout: CPE tidak merespons task",
+                now_after(15),
+                now_after(30),
+                now_after(60),
+                now,
+                cutoff
+            ],
+        )?;
+        Ok(changed)
+    }
+
+    /// Fail transfer tasks that never received `TransferComplete` within the
+    /// configured transfer timeout.
+    pub fn timeout_pending_transfers(&self, timeout_secs: i64) -> Result<usize> {
+        let conn = self.conn();
+        let now = now_rfc3339();
+        let cutoff = now_after(-timeout_secs.max(1));
+        let changed = conn.execute(
+            "UPDATE tasks
+             SET status = 'failed',
+                 result = 'Timeout: TransferComplete tidak diterima dari CPE',
+                 last_error = 'Timeout: TransferComplete tidak diterima dari CPE',
+                 next_retry_at = NULL,
+                 claimed_at = NULL,
+                 updated_at = ?1
+             WHERE status = 'waiting_transfer'
+               AND task_type IN ('download', 'schedule_download')
+               AND updated_at < ?2",
+            params![now, cutoff],
+        )?;
+        Ok(changed)
+    }
+
+    /// Called once at startup. Tasks left in `running` belong to a previous
+    /// process and can no longer receive a response, so make them eligible again.
+    pub fn recover_interrupted_tasks(&self) -> Result<usize> {
+        let conn = self.conn();
+        let now = now_rfc3339();
+        let changed = conn.execute(
+            "UPDATE tasks
+             SET status = 'pending', claimed_at = NULL, next_retry_at = ?1,
+                 last_error = 'ACS restart: task dikembalikan ke antrean',
+                 updated_at = ?1
+             WHERE status = 'running'",
+            params![now],
+        )?;
+        Ok(changed)
+    }
+
+    /// Remove duplicate pending read/refresh tasks for the same device. Old
+    /// versions could accumulate identical `get_params` rows while a previous
+    /// task was stuck in `running`, and startup recovery exposes them all at
+    /// once. Keeping one copy preserves behavior and prevents backlog storms.
+    pub fn dedupe_pending_refresh_tasks(&self) -> Result<usize> {
+        let conn = self.conn();
+        let removed = conn.execute(
+            "DELETE FROM tasks
+             WHERE status = 'pending'
+               AND task_type IN ('get_params', 'get_names', 'get_attributes', 'get_rpc_methods')
+               AND EXISTS (
+                   SELECT 1 FROM tasks t2
+                   WHERE t2.status = 'pending'
+                     AND t2.task_type = tasks.task_type
+                     AND t2.device_id = tasks.device_id
+                     AND t2.payload = tasks.payload
+                     AND (
+                         t2.created_at < tasks.created_at
+                         OR (t2.created_at = tasks.created_at AND t2.id < tasks.id)
+                     )
+               )",
+            [],
+        )?;
+        Ok(removed)
+    }
+
     pub fn list_tasks(&self, device_id: Option<&str>) -> Result<Vec<TaskRecord>> {
         let conn = self.conn();
         let mut out = Vec::new();
         if let Some(did) = device_id {
-            let mut stmt = conn.prepare(
-                "SELECT id, device_id, task_type, payload, status, result, created_at
-                 FROM tasks WHERE device_id = ?1 ORDER BY created_at DESC LIMIT 100",
-            )?;
-            let rows = stmt.query_map(params![did], |r| {
-                Ok(TaskRecord {
-                    id: r.get(0)?,
-                    device_id: r.get(1)?,
-                    task_type: r.get(2)?,
-                    payload: r.get(3)?,
-                    status: r.get(4)?,
-                    result: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            })?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {TASK_COLUMNS} FROM tasks WHERE device_id = ?1 ORDER BY created_at DESC LIMIT 100"
+            ))?;
+            let rows = stmt.query_map(params![did], map_task_row)?;
             for r in rows {
                 out.push(r?);
             }
         } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, device_id, task_type, payload, status, result, created_at
-                 FROM tasks ORDER BY created_at DESC LIMIT 200",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok(TaskRecord {
-                    id: r.get(0)?,
-                    device_id: r.get(1)?,
-                    task_type: r.get(2)?,
-                    payload: r.get(3)?,
-                    status: r.get(4)?,
-                    result: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            })?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {TASK_COLUMNS} FROM tasks ORDER BY created_at DESC LIMIT 200"
+            ))?;
+            let rows = stmt.query_map([], map_task_row)?;
             for r in rows {
                 out.push(r?);
             }
@@ -932,21 +1446,33 @@ impl Db {
     pub fn list_tasks_page(
         &self,
         device_id: Option<&str>,
+        status: Option<&str>,
         page: Option<u32>,
         limit: Option<u32>,
     ) -> Result<Paged<TaskRecord>> {
         let conn = self.conn();
         let limit = limit.unwrap_or(25).clamp(1, 200);
         let requested_page = page.unwrap_or(1).max(1);
-        let total: i64 = if let Some(did) = device_id {
-            conn.query_row(
-                "SELECT COUNT(*) FROM tasks WHERE device_id = ?1",
-                params![did],
-                |r| r.get(0),
-            )?
+        let mut clauses: Vec<String> = Vec::new();
+        let mut values: Vec<SqlValue> = Vec::new();
+        if let Some(did) = device_id.filter(|s| !s.trim().is_empty()) {
+            clauses.push("device_id = ?".to_string());
+            values.push(SqlValue::Text(did.to_string()));
+        }
+        if let Some(st) = status.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+            clauses.push("status = ?".to_string());
+            values.push(SqlValue::Text(st.to_string()));
+        }
+        let where_sql = if clauses.is_empty() {
+            String::new()
         } else {
-            conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?
+            format!(" WHERE {}", clauses.join(" AND "))
         };
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM tasks{where_sql}"),
+            params_from_iter(values.clone()),
+            |r| r.get(0),
+        )?;
         let total_pages = if total <= 0 {
             0
         } else {
@@ -958,42 +1484,42 @@ impl Db {
             requested_page.min(total_pages)
         };
         let offset = ((page - 1) as i64) * limit as i64;
-        let map_row = |r: &rusqlite::Row| -> rusqlite::Result<TaskRecord> {
-            Ok(TaskRecord {
-                id: r.get(0)?,
-                device_id: r.get(1)?,
-                task_type: r.get(2)?,
-                payload: r.get(3)?,
-                status: r.get(4)?,
-                result: r.get(5)?,
-                created_at: r.get(6)?,
-            })
-        };
+        let mut item_values = values;
+        item_values.push(SqlValue::Integer(limit as i64));
+        item_values.push(SqlValue::Integer(offset));
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM tasks{where_sql} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+        ))?;
+        let rows = stmt.query_map(params_from_iter(item_values), map_task_row)?;
         let mut items = Vec::new();
-        if let Some(did) = device_id {
-            let mut stmt = conn.prepare(
-                "SELECT id, device_id, task_type, payload, status, result, created_at
-                 FROM tasks WHERE device_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
-            )?;
-            let rows = stmt.query_map(params![did, limit as i64, offset], map_row)?;
-            for row in rows {
-                items.push(row?);
-            }
-        } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, device_id, task_type, payload, status, result, created_at
-                 FROM tasks ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2",
-            )?;
-            let rows = stmt.query_map(params![limit as i64, offset], map_row)?;
-            for row in rows {
-                items.push(row?);
-            }
+        for row in rows {
+            items.push(row?);
         }
         Ok(Paged::new(items, total, page, limit))
     }
 
     pub fn record_fault(&self, device_id: &str, channel: &str, code: &str, message: &str, detail: &str) -> Result<()> {
         let conn = self.conn();
+        let dedupe_window_secs: i64 = std::env::var("FAULT_DEDUPE_WINDOW_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(|v: i64| v.clamp(0, 86_400))
+            .unwrap_or(300);
+        if dedupe_window_secs > 0 {
+            let cutoff = now_after(-dedupe_window_secs);
+            let duplicate: i64 = conn.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM faults
+                    WHERE device_id = ?1 AND channel = ?2 AND code = ?3
+                      AND message = ?4 AND created_at >= ?5
+                )",
+                params![device_id, channel, code, message, cutoff],
+                |r| r.get(0),
+            )?;
+            if duplicate != 0 {
+                return Ok(());
+            }
+        }
         conn.execute(
             "INSERT INTO faults (id, device_id, channel, code, message, detail, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -1025,11 +1551,36 @@ impl Db {
         Ok(out)
     }
 
-    pub fn list_faults_page(&self, page: Option<u32>, limit: Option<u32>) -> Result<Paged<FaultRecord>> {
+    pub fn list_faults_page(
+        &self,
+        device_id: Option<&str>,
+        code: Option<&str>,
+        page: Option<u32>,
+        limit: Option<u32>,
+    ) -> Result<Paged<FaultRecord>> {
         let conn = self.conn();
         let limit = limit.unwrap_or(25).clamp(1, 200);
         let requested_page = page.unwrap_or(1).max(1);
-        let total: i64 = conn.query_row("SELECT COUNT(*) FROM faults", [], |r| r.get(0))?;
+        let mut clauses: Vec<String> = Vec::new();
+        let mut values: Vec<SqlValue> = Vec::new();
+        if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            clauses.push("device_id LIKE ?".to_string());
+            values.push(SqlValue::Text(format!("%{did}%")));
+        }
+        if let Some(code) = code.map(str::trim).filter(|s| !s.is_empty()) {
+            clauses.push("code = ?".to_string());
+            values.push(SqlValue::Text(code.to_string()));
+        }
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM faults{where_sql}"),
+            params_from_iter(values.clone()),
+            |r| r.get(0),
+        )?;
         let total_pages = if total <= 0 {
             0
         } else {
@@ -1041,11 +1592,14 @@ impl Db {
             requested_page.min(total_pages)
         };
         let offset = ((page - 1) as i64) * limit as i64;
-        let mut stmt = conn.prepare(
+        let mut item_values = values;
+        item_values.push(SqlValue::Integer(limit as i64));
+        item_values.push(SqlValue::Integer(offset));
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, device_id, channel, code, message, detail, created_at
-             FROM faults ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2",
-        )?;
-        let rows = stmt.query_map(params![limit as i64, offset], |r| {
+             FROM faults{where_sql} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+        ))?;
+        let rows = stmt.query_map(params_from_iter(item_values), |r| {
             Ok(FaultRecord {
                 id: r.get(0)?,
                 device_id: r.get(1)?,
@@ -1063,6 +1617,139 @@ impl Db {
         Ok(Paged::new(items, total, page, limit))
     }
 
+    pub fn record_cwmp_request(
+        &self,
+        device_id: &str,
+        method: &str,
+        outcome: &str,
+        duration_ms: i64,
+    ) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO cwmp_request_log (id, device_id, method, outcome, duration_ms, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                device_id,
+                method,
+                outcome,
+                duration_ms.max(0),
+                now_rfc3339()
+            ],
+        )?;
+        let _ = conn.execute(
+            "DELETE FROM cwmp_request_log
+             WHERE device_id = ?1 AND id NOT IN (
+                 SELECT id FROM cwmp_request_log
+                 WHERE device_id = ?1
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 50
+             )",
+            params![device_id],
+        );
+        Ok(())
+    }
+
+    pub fn list_cwmp_requests(&self, device_id: &str) -> Result<Vec<CwmpRequestRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, device_id, method, outcome, duration_ms, created_at
+             FROM cwmp_request_log
+             WHERE device_id = ?1
+             ORDER BY created_at DESC, id DESC
+             LIMIT 50",
+        )?;
+        let rows = stmt.query_map(params![device_id], |r| {
+            Ok(CwmpRequestRecord {
+                id: r.get(0)?,
+                device_id: r.get(1)?,
+                method: r.get(2)?,
+                outcome: r.get(3)?,
+                duration_ms: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn ops_metrics(&self) -> Result<HashMap<String, i64>> {
+        let conn = self.conn();
+        let mut map = HashMap::new();
+        let (total, online): (i64, i64) = conn.query_row(
+            &format!(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(CASE WHEN {ONLINE_WINDOW_SQL} THEN 1 ELSE 0 END), 0)
+                 FROM devices"
+            ),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        map.insert("devices_total".to_string(), total);
+        map.insert("devices_online".to_string(), online);
+        map.insert("devices_offline".to_string(), (total - online).max(0));
+        let active: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM devices
+             WHERE last_inform != '' AND julianday(last_inform) IS NOT NULL
+               AND julianday(last_inform) >= julianday('now','-2 minutes')",
+            [],
+            |r| r.get(0),
+        )?;
+        let stale: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM devices
+             WHERE last_inform != '' AND julianday(last_inform) IS NOT NULL
+               AND julianday(last_inform) < julianday('now','-2 minutes')
+               AND julianday(last_inform) >= julianday('now','-10 minutes')",
+            [],
+            |r| r.get(0),
+        )?;
+        let pending_devices: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT device_id) FROM tasks WHERE status = 'pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        map.insert("devices_active".to_string(), active);
+        map.insert("devices_stale".to_string(), stale);
+        map.insert("devices_pending_tasks".to_string(), pending_devices);
+        let faults: i64 = conn.query_row("SELECT COUNT(*) FROM faults", [], |r| r.get(0))?;
+        map.insert("faults_total".to_string(), faults);
+        for status in [
+            "pending",
+            "running",
+            "waiting_transfer",
+            "done",
+            "failed",
+            "cancelled",
+        ] {
+            map.insert(format!("tasks_{}", status), 0);
+        }
+        {
+            let mut stmt = conn.prepare("SELECT status, COUNT(*) FROM tasks GROUP BY status")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (status, count) = row?;
+                map.insert(format!("tasks_{}", status), count);
+            }
+        }
+        let page_count: i64 = conn
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        let page_size: i64 = conn
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .unwrap_or(0);
+        map.insert("db_bytes".to_string(), page_count.saturating_mul(page_size));
+        let wal_bytes = std::fs::metadata(format!("{}-wal", self.inner.path))
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
+        map.insert("wal_bytes".to_string(), wal_bytes);
+        Ok(map)
+    }
+
     pub fn clear_faults(&self) -> Result<usize> {
         let conn = self.conn();
         let n = conn.execute("DELETE FROM faults", [])?;
@@ -1072,6 +1759,13 @@ impl Db {
     pub fn delete_device(&self, id: &str) -> Result<()> {
         let conn = self.conn();
         conn.execute("DELETE FROM devices WHERE id = ?1", params![id])?;
+        // Device-scoped settings (attributes, RPC methods, history, unsupported lists)
+        // are stored as `prefix::device_id`; remove them with the device.
+        let suffix = format!("::{}", id);
+        conn.execute(
+            "DELETE FROM settings WHERE substr(key, -length(?1)) = ?1",
+            params![suffix],
+        )?;
         Ok(())
     }
 
@@ -1081,9 +1775,78 @@ impl Db {
         let mut deleted = 0usize;
         for id in ids {
             deleted += tx.execute("DELETE FROM devices WHERE id = ?1", params![id])?;
+            let suffix = format!("::{}", id);
+            tx.execute(
+                "DELETE FROM settings WHERE substr(key, -length(?1)) = ?1",
+                params![suffix],
+            )?;
         }
         tx.commit()?;
         Ok(deleted)
+    }
+
+    /// Remove `...::device_id` settings rows whose device no longer exists.
+    pub fn cleanup_orphan_device_settings(&self) -> Result<usize> {
+        let conn = self.conn();
+        let deleted = conn.execute(
+            "DELETE FROM settings
+             WHERE instr(key, '::') > 0
+               AND NOT EXISTS (
+                   SELECT 1 FROM devices d
+                   WHERE d.id = substr(settings.key, instr(settings.key, '::') + 2)
+               )",
+            [],
+        )?;
+        Ok(deleted)
+    }
+
+    /// Apply configurable fault history retention (days and/or max rows).
+    /// A value <= 0 disables that rule.
+    pub fn prune_faults(&self, max_age_days: i64, max_rows: i64) -> Result<usize> {
+        let conn = self.conn();
+        let mut removed = 0usize;
+        if max_age_days > 0 {
+            let modifier = format!("-{} days", max_age_days);
+            removed += conn.execute(
+                "DELETE FROM faults
+                 WHERE julianday(created_at) IS NOT NULL
+                   AND julianday(created_at) < julianday('now', ?1)",
+                params![modifier],
+            )?;
+        }
+        if max_rows > 0 {
+            removed += conn.execute(
+                "DELETE FROM faults
+                 WHERE id NOT IN (
+                     SELECT id FROM faults ORDER BY created_at DESC, id DESC LIMIT ?1
+                 )",
+                params![max_rows],
+            )?;
+        }
+        Ok(removed)
+    }
+
+    pub fn checkpoint_wal_truncate(&self) -> Result<(i64, i64, i64)> {
+        let conn = self.conn();
+        let result = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(result)
+    }
+
+    pub fn optimize(&self) -> Result<()> {
+        let conn = self.conn();
+        let _ = conn.execute_batch("PRAGMA optimize;");
+        Ok(())
+    }
+
+    /// Offline/maintenance compact. VACUUM can require up to ~2x DB size in
+    /// free temp space, so this is exposed only through the CLI maintenance
+    /// mode where operators control the maintenance window.
+    pub fn vacuum(&self) -> Result<()> {
+        let conn = self.conn();
+        conn.execute_batch("VACUUM;")?;
+        Ok(())
     }
 
     pub fn update_device_tags(&self, device_id: &str, tags: &[String]) -> Result<()> {
@@ -1161,6 +1924,32 @@ impl Db {
         Ok(())
     }
 
+    pub fn has_pending_task_type(&self, device_id: &str, task_type: &str) -> Result<bool> {
+        let conn = self.conn();
+        let exists: i64 = conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM tasks
+                WHERE device_id = ?1 AND task_type = ?2
+                  AND status IN ('pending','running','waiting_transfer')
+            )",
+            params![device_id, task_type],
+            |r| r.get(0),
+        )?;
+        Ok(exists != 0)
+    }
+
+    pub fn get_provision_script(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn();
+        let script = conn
+            .query_row(
+                "SELECT script FROM provisions WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(script)
+    }
+
     pub fn list_provisions(&self) -> Result<Vec<ScriptRecord>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT id, script FROM provisions ORDER BY id ASC")?;
@@ -1213,6 +2002,27 @@ impl Db {
         let conn = self.conn();
         conn.execute("DELETE FROM virtual_parameters WHERE id = ?1", params![id])?;
         Ok(())
+    }
+
+    pub fn get_acs_file(&self, id: &str) -> Result<Option<AcsFileRecord>> {
+        let conn = self.conn();
+        let rec = conn
+            .query_row(
+                "SELECT id, file_type, oui, product_class, version, size FROM acs_files WHERE id = ?1",
+                params![id],
+                |r| {
+                    Ok(AcsFileRecord {
+                        id: r.get(0)?,
+                        file_type: r.get(1)?,
+                        oui: r.get(2)?,
+                        product_class: r.get(3)?,
+                        version: r.get(4)?,
+                        size: r.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(rec)
     }
 
     pub fn list_acs_files(&self) -> Result<Vec<AcsFileRecord>> {
@@ -1277,6 +2087,118 @@ impl Db {
             stmt.execute(params![k, v])?;
         }
         Ok(())
+    }
+
+    pub fn list_users(&self) -> Result<Vec<UserRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT username, display_name, role, enabled, created_at, updated_at \
+             FROM users ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'operator' THEN 1 ELSE 2 END, username COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(UserRecord {
+                username: r.get(0)?,
+                display_name: r.get(1)?,
+                role: r.get(2)?,
+                enabled: r.get::<_, i64>(3)? != 0,
+                created_at: r.get(4)?,
+                updated_at: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_user_auth(&self, username: &str) -> Result<Option<UserAuth>> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT username, display_name, role, password, enabled FROM users WHERE username = ?1",
+            params![username],
+            |r| {
+                Ok(UserAuth {
+                    username: r.get(0)?,
+                    display_name: r.get(1)?,
+                    role: r.get(2)?,
+                    password: r.get(3)?,
+                    enabled: r.get::<_, i64>(4)? != 0,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn create_user(
+        &self,
+        username: &str,
+        display_name: &str,
+        password: &str,
+        role: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO users (username, display_name, password, role, enabled) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                username,
+                display_name,
+                crate::util::hash_password(password),
+                role,
+                if enabled { 1 } else { 0 }
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_user(
+        &self,
+        username: &str,
+        display_name: &str,
+        password: Option<&str>,
+        role: &str,
+        enabled: bool,
+    ) -> Result<bool> {
+        let conn = self.conn();
+        let changed = if let Some(pass) = password {
+            conn.execute(
+                "UPDATE users SET display_name = ?1, password = ?2, role = ?3, enabled = ?4, \
+                 updated_at = datetime('now') WHERE username = ?5",
+                params![
+                    display_name,
+                    crate::util::hash_password(pass),
+                    role,
+                    if enabled { 1 } else { 0 },
+                    username
+                ],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE users SET display_name = ?1, role = ?2, enabled = ?3, \
+                 updated_at = datetime('now') WHERE username = ?4",
+                params![display_name, role, if enabled { 1 } else { 0 }, username],
+            )?
+        };
+        Ok(changed > 0)
+    }
+
+    pub fn delete_user(&self, username: &str) -> Result<bool> {
+        let conn = self.conn();
+        let changed = conn.execute("DELETE FROM users WHERE username = ?1", params![username])?;
+        Ok(changed > 0)
+    }
+
+    pub fn count_other_enabled_admins(&self, username: &str) -> Result<i64> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND enabled = 1 AND username != ?1",
+            params![username],
+            |r| r.get(0),
+        )
+        .map_err(Into::into)
     }
 
     pub fn get_rx_thresholds(&self) -> Result<RxThresholds> {
@@ -1467,6 +2389,446 @@ mod tests {
         ));
         assert!(params.contains_key("InternetGatewayDevice.DeviceInfo.UpTime"));
         assert_eq!(db.get_device("dev-zte").unwrap().unwrap().active_devices, 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn task_queue_claims_once_and_retries_with_backoff() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-task-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.upsert_device_inform(&sample_device("dev-task"), &HashMap::new())
+            .unwrap();
+
+        let t1 = db
+            .enqueue_task("dev-task", "reboot", &serde_json::json!({}))
+            .unwrap();
+        let t2 = db
+            .enqueue_task("dev-task", "get_params", &serde_json::json!({ "paths": ["InternetGatewayDevice."] }))
+            .unwrap();
+
+        let first = db.pop_next_pending_task("dev-task").unwrap().unwrap();
+        assert_eq!(first.id, t1);
+        let second = db.pop_next_pending_task("dev-task").unwrap().unwrap();
+        assert_eq!(second.id, t2);
+        assert!(db.pop_next_pending_task("dev-task").unwrap().is_none());
+
+        db.finish_task(&first.id, "done", "ok").unwrap();
+        db.retry_task(&second.id, "9002: Internal error").unwrap();
+        // Backoff makes it immediately ineligible for dispatch.
+        assert!(db.pop_next_pending_task("dev-task").unwrap().is_none());
+
+        // Force the retry timestamp into the past and verify it can be claimed again.
+        {
+            let conn = db.conn();
+            conn.execute(
+                "UPDATE tasks SET next_retry_at = ?1 WHERE id = ?2",
+                params![now_after(-1), second.id],
+            )
+            .unwrap();
+        }
+        let retried = db.pop_next_pending_task("dev-task").unwrap().unwrap();
+        assert_eq!(retried.id, second.id);
+
+        // Simulate a task that stuck in running state and recover it at startup.
+        db.recover_interrupted_tasks().unwrap();
+        let recovered = db.pop_next_pending_task("dev-task").unwrap().unwrap();
+        assert_eq!(recovered.id, second.id);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn task_transitions_are_guarded_by_running_status() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-guard-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.upsert_device_inform(&sample_device("dev-guard"), &HashMap::new())
+            .unwrap();
+        let t1 = db
+            .enqueue_task("dev-guard", "reboot", &serde_json::json!({}))
+            .unwrap();
+        let t2 = db
+            .enqueue_task("dev-guard", "get_params", &serde_json::json!({ "paths": ["InternetGatewayDevice."] }))
+            .unwrap();
+        let claimed = db.pop_next_pending_task("dev-guard").unwrap().unwrap();
+        assert_eq!(claimed.id, t1);
+
+        // A late response must not finish a task that is still pending.
+        db.finish_task(&t2, "done", "late response").unwrap();
+        let status_t2: String = {
+            let conn = db.conn();
+            conn.query_row("SELECT status FROM tasks WHERE id = ?1", params![t2], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(status_t2, "pending");
+
+        db.finish_task(&t1, "done", "ok").unwrap();
+        // A stale session cleanup must not retry an already finished task.
+        db.retry_task(&t1, "should be ignored").unwrap();
+        let (status_t1, attempts_t1): (String, i64) = {
+            let conn = db.conn();
+            conn.query_row(
+                "SELECT status, attempts FROM tasks WHERE id = ?1",
+                params![t1],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(status_t1, "done");
+        assert_eq!(attempts_t1, 0);
+
+        // record_task_result is allowed to update an already finished task
+        // (used by TransferComplete after DownloadResponse).
+        db.record_task_result(&t1, "done", "TransferComplete").unwrap();
+        let result_t1: String = {
+            let conn = db.conn();
+            conn.query_row("SELECT result FROM tasks WHERE id = ?1", params![t1], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(result_t1, "TransferComplete");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn dedupes_pending_refresh_tasks_only() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-dedupe-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.upsert_device_inform(&sample_device("dev-dedupe"), &HashMap::new())
+            .unwrap();
+        for _ in 0..3 {
+            db.enqueue_task(
+                "dev-dedupe",
+                "get_params",
+                &serde_json::json!({ "paths": ["InternetGatewayDevice.LANDevice.1.WLANConfiguration."] }),
+            )
+            .unwrap();
+        }
+        db.enqueue_task(
+            "dev-dedupe",
+            "get_params",
+            &serde_json::json!({ "paths": ["InternetGatewayDevice.WANDevice.1."] }),
+        )
+        .unwrap();
+        // Duplicate reboot tasks are not deduped by this cleanup.
+        db.enqueue_task("dev-dedupe", "reboot", &serde_json::json!({})).unwrap();
+        db.enqueue_task("dev-dedupe", "reboot", &serde_json::json!({})).unwrap();
+
+        let removed = db.dedupe_pending_refresh_tasks().unwrap();
+        assert_eq!(removed, 2);
+        let (get_count, reboot_count): (i64, i64) = {
+            let conn = db.conn();
+            let g = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM tasks WHERE device_id='dev-dedupe' AND task_type='get_params' AND status='pending'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let r = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM tasks WHERE device_id='dev-dedupe' AND task_type='reboot' AND status='pending'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (g, r)
+        };
+        assert_eq!(get_count, 2);
+        assert_eq!(reboot_count, 2);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn record_fault_deduplicates_recent_identical_entries() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-fault-dedupe-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.record_fault("dev-1", "cwmp", "9005", "Invalid parameter name", "d1")
+            .unwrap();
+        db.record_fault("dev-1", "cwmp", "9005", "Invalid parameter name", "d2")
+            .unwrap();
+        db.record_fault("dev-1", "cwmp", "9005", "Invalid parameter name [X]", "d3")
+            .unwrap();
+        let count: i64 = {
+            let conn = db.conn();
+            conn.query_row("SELECT COUNT(*) FROM faults", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count, 2);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn maintenance_cleans_orphans_and_prunes_faults() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-maint-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        {
+            let conn = db.conn();
+            let legacy_indexes: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='index' \
+                     AND name IN ('idx_device_params_dev','idx_device_params_path')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(legacy_indexes, 0);
+            conn.execute_batch(
+                "INSERT INTO faults (id, device_id, channel, code, message, detail, created_at)
+                 VALUES ('old-1','dev-maint','cwmp','9005','old','', '2020-01-01T00:00:00Z');
+                 INSERT INTO faults (id, device_id, channel, code, message, detail, created_at)
+                 VALUES ('new-1','dev-maint','cwmp','9002','n1','', '2026-12-18T10:00:00Z'),
+                        ('new-2','dev-maint','cwmp','9002','n2','', '2026-12-18T10:01:00Z'),
+                        ('new-3','dev-maint','cwmp','9002','n3','', '2026-12-18T10:02:00Z'),
+                        ('new-4','dev-maint','cwmp','9002','n4','', '2026-12-18T10:03:00Z');",
+            )
+            .unwrap();
+        }
+        assert_eq!(db.prune_faults(30, 2).unwrap(), 3);
+        let remaining: i64 = {
+            let conn = db.conn();
+            conn.query_row("SELECT COUNT(*) FROM faults", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(remaining, 2);
+
+        db.upsert_device_inform(&sample_device("dev-maint"), &HashMap::new())
+            .unwrap();
+        {
+            let conn = db.conn();
+            conn.execute_batch(
+                "INSERT INTO settings (key, value) VALUES
+                    ('test_attr::dev-maint', '{}'),
+                    ('test_attr::dev-orphan', '{}'),
+                    ('plain_setting', 'keep');",
+            )
+            .unwrap();
+        }
+        assert_eq!(db.cleanup_orphan_device_settings().unwrap(), 1);
+        db.delete_device("dev-maint").unwrap();
+        let (remain_ok, plain): (i64, i64) = {
+            let conn = db.conn();
+            let a = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM settings WHERE key LIKE 'test_attr::%'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let p = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM settings WHERE key='plain_setting'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (a, p)
+        };
+        assert_eq!(remain_ok, 0);
+        assert_eq!(plain, 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn task_cancel_and_clear_work() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-cancel-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.upsert_device_inform(&sample_device("dev-cancel"), &HashMap::new())
+            .unwrap();
+        let t1 = db
+            .enqueue_task("dev-cancel", "reboot", &serde_json::json!({}))
+            .unwrap();
+        let t2 = db
+            .enqueue_task("dev-cancel", "get_params", &serde_json::json!({ "paths": ["InternetGatewayDevice."] }))
+            .unwrap();
+        let t3 = db
+            .enqueue_task("dev-cancel", "factory_reset", &serde_json::json!({}))
+            .unwrap();
+
+        assert!(db.cancel_task(&t1).unwrap());
+        assert!(!db.cancel_task(&t1).unwrap());
+        let status_t1: String = {
+            let conn = db.conn();
+            conn.query_row("SELECT status FROM tasks WHERE id = ?1", params![t1], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(status_t1, "cancelled");
+
+        assert_eq!(db.cancel_pending_tasks("dev-cancel").unwrap(), 2);
+        let status_t3: String = {
+            let conn = db.conn();
+            conn.query_row("SELECT status FROM tasks WHERE id = ?1", params![t3], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(status_t3, "cancelled");
+        let counts = db.task_status_counts().unwrap();
+        assert_eq!(counts.get("cancelled").copied().unwrap_or(0), 3);
+        // t2 is guaranteed to be cancelled too.
+        let status_t2: String = {
+            let conn = db.conn();
+            conn.query_row("SELECT status FROM tasks WHERE id = ?1", params![t2], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(status_t2, "cancelled");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn waiting_transfer_tasks_time_out() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-transfer-timeout-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.upsert_device_inform(&sample_device("dev-xfer"), &HashMap::new())
+            .unwrap();
+        let tid = db
+            .enqueue_task("dev-xfer", "download", &serde_json::json!({ "url": "http://example/fw" }))
+            .unwrap();
+        let claimed = db.pop_next_pending_task("dev-xfer").unwrap().unwrap();
+        assert_eq!(claimed.id, tid);
+        db.record_task_result(&tid, "waiting_transfer", "Download accepted")
+            .unwrap();
+        {
+            let conn = db.conn();
+            conn.execute(
+                "UPDATE tasks SET updated_at = ?1 WHERE id = ?2",
+                params![now_after(-3600), tid],
+            )
+            .unwrap();
+        }
+        let changed = db.timeout_pending_transfers(1800).unwrap();
+        assert_eq!(changed, 1);
+        let (status, result): (String, String) = {
+            let conn = db.conn();
+            conn.query_row(
+                "SELECT status, result FROM tasks WHERE id = ?1",
+                params![tid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(status, "failed");
+        assert!(result.contains("TransferComplete"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn existing_task_table_is_migrated_idempotently() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-migrate-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE devices (
+                    id TEXT PRIMARY KEY,
+                    oui TEXT NOT NULL DEFAULT '',
+                    manufacturer TEXT NOT NULL DEFAULT '',
+                    product_class TEXT NOT NULL DEFAULT '',
+                    model_name TEXT NOT NULL DEFAULT '',
+                    serial_number TEXT NOT NULL DEFAULT '',
+                    software_version TEXT NOT NULL DEFAULT '',
+                    hardware_version TEXT NOT NULL DEFAULT '',
+                    data_model TEXT NOT NULL DEFAULT 'TR-098',
+                    vendor_profile TEXT NOT NULL DEFAULT 'generic',
+                    connection_request_url TEXT NOT NULL DEFAULT '',
+                    connection_request_user TEXT NOT NULL DEFAULT '',
+                    connection_request_pass TEXT NOT NULL DEFAULT '',
+                    ip_address TEXT NOT NULL DEFAULT '',
+                    last_inform TEXT NOT NULL DEFAULT '',
+                    last_boot TEXT NOT NULL DEFAULT '',
+                    inform_events TEXT NOT NULL DEFAULT '',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    rx_power REAL, tx_power REAL, temperature REAL,
+                    pon_mode TEXT NOT NULL DEFAULT '', pon_mac TEXT NOT NULL DEFAULT '',
+                    wlan_ssid TEXT NOT NULL DEFAULT '', wlan_password TEXT NOT NULL DEFAULT '',
+                    pppoe_username TEXT NOT NULL DEFAULT '', pppoe_ip TEXT NOT NULL DEFAULT '',
+                    wan_mac TEXT NOT NULL DEFAULT '', vlan_id TEXT NOT NULL DEFAULT '',
+                    active_devices INTEGER NOT NULL DEFAULT 0,
+                    uptime_seconds INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                 );
+                 CREATE TABLE tasks (
+                    id TEXT PRIMARY KEY,
+                    device_id TEXT NOT NULL,
+                    task_type TEXT NOT NULL,
+                    payload TEXT NOT NULL DEFAULT '{}',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    result TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                 );",
+            )
+            .unwrap();
+        }
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.upsert_device_inform(&sample_device("dev-migrate"), &HashMap::new())
+            .unwrap();
+        let tid = db
+            .enqueue_task("dev-migrate", "reboot", &serde_json::json!({}))
+            .unwrap();
+        let claimed = db.pop_next_pending_task("dev-migrate").unwrap().unwrap();
+        assert_eq!(claimed.id, tid);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn stale_running_task_is_timed_out() {
+        let path = std::env::temp_dir().join(format!(
+            "rust-acs-timeout-test-{}-{}.db",
+            std::process::id(),
+            now_rfc3339().replace(':', "-")
+        ));
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        db.upsert_device_inform(&sample_device("dev-timeout"), &HashMap::new())
+            .unwrap();
+        let tid = db
+            .enqueue_task("dev-timeout", "reboot", &serde_json::json!({}))
+            .unwrap();
+        let claimed = db.pop_next_pending_task("dev-timeout").unwrap().unwrap();
+        assert_eq!(claimed.id, tid);
+
+        {
+            let conn = db.conn();
+            conn.execute(
+                "UPDATE tasks SET claimed_at = ?1 WHERE id = ?2",
+                params![now_after(-600), tid],
+            )
+            .unwrap();
+        }
+        let changed = db.timeout_stale_tasks(120).unwrap();
+        assert_eq!(changed, 1);
+        let status: String = {
+            let conn = db.conn();
+            conn.query_row("SELECT status FROM tasks WHERE id = ?1", params![tid], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(status, "pending");
         let _ = std::fs::remove_file(path);
     }
 }

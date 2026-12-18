@@ -1,9 +1,9 @@
 import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
-import { t } from '../core/i18n.js';
+import { formatDateTime, t } from '../core/i18n.js';
 import { renderPagination } from '../core/pagination.js';
 import { state } from '../core/state.js';
-import { esc } from '../core/utils.js';
+import { esc, taskStatusClass, taskStatusLabel } from '../core/utils.js';
 
 function renderScriptManager(items, tab) {
   const isVp = tab === 'vparams';
@@ -274,9 +274,24 @@ function renderFiles(files) {
       <div class="acs-pane-head">
         <div>
           <h2>${t('File firmware')}</h2>
-          <p>${t('File yang tersimpan di endpoint NBI dan siap dikirim ke perangkat.')}</p>
+          <p>${t('File yang tersimpan di storages ACS dan siap dikirim ke perangkat.')}</p>
         </div>
         <span class="page-count">${t('{count} file', { count: files.length })}</span>
+      </div>
+      <div class="subpanel mb-12">
+        <div class="row-wrap">
+          <input id="fileUploadInput" type="file" aria-label="${t('Pilih file firmware')}">
+          <select id="fileUploadType" class="input-compact" aria-label="${t('Tipe file')}">
+            <option value="1 Firmware Upgrade Image">${t('1 Firmware Upgrade Image')}</option>
+            <option value="2 Vendor Configuration File">${t('2 Vendor Configuration File')}</option>
+            <option value="3 Vendor Configuration File">${t('3 Vendor Configuration File')}</option>
+          </select>
+          <input id="fileUploadVersion" class="input-compact" placeholder="${t('Versi (opsional)')}" aria-label="${t('Versi')}">
+          <button type="button" class="btn btn-sm" data-action="upload-acs-file">
+            ${icon('upload', 'icon-sm')} ${t('Unggah file')}
+          </button>
+        </div>
+        <p class="field-hint">${t('Upload disimpan ke folder file ACS. Setelah upload, file bisa dipilih saat Push Firmware dari detail perangkat.')}</p>
       </div>
       <div class="table-wrap">
         <table>
@@ -292,19 +307,29 @@ function renderFiles(files) {
           </thead>
           <tbody>
             ${files.length === 0
-              ? `<tr><td colspan="6" class="empty-state">${t('Unggah firmware melalui NBI:')} <code>PUT http://&lt;ip&gt;:7557/files/&lt;namafile&gt;</code></td></tr>`
+              ? `<tr><td colspan="6" class="empty-state">${t('Belum ada file firmware. Unggah di atas atau melalui NBI:')} <code>PUT http://&lt;ip&gt;:7557/files/&lt;namafile&gt;</code></td></tr>`
               : files.map((file) => `
                   <tr>
                     <td>
-                      <button
-                        type="button"
-                        class="btn btn-ghost btn-sm btn-danger-ghost"
-                        title="${t('Hapus')}"
-                        data-action="delete-acs-item"
-                        data-kind="files"
-                        data-id="${esc(file._id)}">
-                        ${icon('trash', 'icon-sm')}
-                      </button>
+                      <div class="row-actions">
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-sm"
+                          title="${t('Push ke perangkat')}"
+                          data-action="push-acs-file"
+                          data-id="${esc(file._id)}">
+                          ${icon('zap', 'icon-sm')}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-sm btn-danger-ghost"
+                          title="${t('Hapus')}"
+                          data-action="delete-acs-item"
+                          data-kind="files"
+                          data-id="${esc(file._id)}">
+                          ${icon('trash', 'icon-sm')}
+                        </button>
+                      </div>
                     </td>
                     <td class="mono"><strong>${esc(file._id)}</strong></td>
                     <td>${esc(file.file_type)}</td>
@@ -321,6 +346,16 @@ function renderFiles(files) {
 function renderTasks(tasksPage) {
   const tasks = tasksPage.items || [];
   const total = tasksPage.total || 0;
+  const counts = tasksPage.counts || {};
+  const statusFilters = [
+    ['all', t('Semua')],
+    ['pending', t('Pending')],
+    ['running', t('Berjalan')],
+    ['waiting_transfer', t('Menunggu TransferComplete')],
+    ['done', t('Selesai')],
+    ['failed', t('Gagal')],
+    ['cancelled', t('Dibatalkan')],
+  ];
   const pagination = renderPagination({
     page: state.acsTaskPage,
     totalPages: tasksPage.total_pages || 0,
@@ -329,6 +364,44 @@ function renderTasks(tasksPage) {
     action: 'set-acs-task-page',
     limitChange: 'set-acs-task-limit',
   });
+
+  const rows = tasks.map((task) => {
+    const cancelable = ['pending', 'running', 'waiting_transfer'].includes(task.status);
+    const attempts = task.max_attempts ? `${task.attempts ?? 0}/${task.max_attempts}` : `${task.attempts ?? 0}`;
+    const detail = [
+      task.result || '',
+      task.last_error ? t('Error: {error}', { error: task.last_error }) : '',
+    ].filter(Boolean).join(' · ');
+    return `
+      <tr>
+        <td class="mono">${esc(formatDateTime(task.created_at))}</td>
+        <td>
+          <button type="button" class="table-link mono" data-action="open-device" data-id="${esc(task.device_id)}">
+            ${esc(task.device_id)}
+          </button>
+        </td>
+        <td>
+          <strong>${esc(task.task_type)}</strong>
+          <div class="device-status-note mono">${esc(attempts)} attempt</div>
+        </td>
+        <td>
+          <span class="tag ${taskStatusClass(task.status)}">${esc(taskStatusLabel(task.status))}</span>
+          <div class="device-status-note mono">${esc(task.status)}</div>
+        </td>
+        <td class="wrap">${esc(detail || '-')}</td>
+        <td>
+          ${cancelable ? `
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm btn-danger-ghost"
+              data-action="cancel-task"
+              data-id="${esc(task.id)}"
+              title="${t('Batalkan task')}">
+              ${icon('trash', 'icon-sm')}
+            </button>` : '-'}
+        </td>
+      </tr>`;
+  }).join('');
 
   return `
     <div class="acs-view">
@@ -339,6 +412,17 @@ function renderTasks(tasksPage) {
         </div>
         <span class="page-count">${t('{count} task', { count: total })}</span>
       </div>
+      <div class="filter-tabs mb-10" aria-label="${t('Filter status task')}">
+        ${statusFilters.map(([key, label]) => `
+          <button
+            type="button"
+            class="filter-tab ${state.acsTaskStatus === key ? 'active' : ''}"
+            data-action="set-acs-task-status"
+            data-status="${key}">
+            ${label}
+            <span class="filter-count">${esc(key === 'all' ? (counts.all ?? total) : (counts[key] ?? 0))}</span>
+          </button>`).join('')}
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -348,19 +432,13 @@ function renderTasks(tasksPage) {
               <th>${t('Task')}</th>
               <th>${t('Status')}</th>
               <th>${t('Result')}</th>
+              <th>${t('Aksi')}</th>
             </tr>
           </thead>
           <tbody>
             ${tasks.length === 0
-              ? `<tr><td colspan="5" class="empty-state">${t('Belum ada task.')}</td></tr>`
-              : tasks.map((task) => `
-                  <tr>
-                    <td class="mono">${esc(task.created_at)}</td>
-                    <td class="mono">${esc(task.device_id)}</td>
-                    <td><strong>${esc(task.task_type)}</strong></td>
-                    <td><span class="tag tag-info">${esc(task.status)}</span></td>
-                    <td>${esc(task.result || '-')}</td>
-                  </tr>`).join('')}
+              ? `<tr><td colspan="6" class="empty-state">${t('Belum ada task.')}</td></tr>`
+              : rows}
           </tbody>
         </table>
       </div>
@@ -369,12 +447,19 @@ function renderTasks(tasksPage) {
 }
 
 export async function renderAcs(view) {
+  const taskParams = new URLSearchParams({
+    page: String(state.acsTaskPage),
+    limit: String(state.acsTaskLimit),
+  });
+  if (state.acsTaskStatus && state.acsTaskStatus !== 'all') {
+    taskParams.set('status', state.acsTaskStatus);
+  }
   const [presets, provisions, vparams, files, tasksPage] = await Promise.all([
     api('/api/acs/presets'),
     api('/api/acs/provisions'),
     api('/api/acs/virtual_parameters'),
     api('/api/acs/files'),
-    api(`/api/tasks?page=${state.acsTaskPage}&limit=${state.acsTaskLimit}`),
+    api(`/api/tasks?${taskParams.toString()}`),
   ]);
 
   state.acsPresets = presets;

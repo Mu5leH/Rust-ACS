@@ -1,12 +1,12 @@
 import { $, toast } from './core/api.js';
 import { getAction, registerActions, setRenderer } from './core/actions.js';
-import { checkAuth, login } from './core/auth.js';
+import { canAccessPage, checkAuth, isViewer, login } from './core/auth.js';
 import { applyLogo, syncBranding } from './core/branding.js';
 import { applyStateFromLocation, syncUrlFromState } from './core/router.js';
 import { pageTitles, state } from './core/state.js';
 import { startAutoPoll, updateAutoPollUi } from './core/status.js';
 import { esc } from './core/utils.js';
-import { initI18n, localeCode, t } from './core/i18n.js';
+import { formatClock, initI18n, t } from './core/i18n.js';
 
 import { renderDashboard } from './pages/dashboard.js';
 import { renderDevices } from './pages/devices.js';
@@ -23,6 +23,7 @@ import { deviceActions } from './actions/devices.js';
 import { deviceDetailActions } from './actions/device-detail.js';
 import { faultsActions, importActions } from './actions/misc.js';
 import { settingsActions } from './actions/settings.js';
+import { usersActions } from './actions/users.js';
 
 const PAGES = {
   dashboard: renderDashboard,
@@ -34,6 +35,57 @@ const PAGES = {
   import: renderImport,
   profiles: renderProfiles,
 };
+
+const VIEWER_ALLOWED_ACTIONS = new Set([
+  'go',
+  'open-device',
+  'open-overview',
+  'filter-devices',
+  'set-device-view',
+  'set-device-page',
+  'set-device-limit',
+  'set-fault-page',
+  'set-fault-limit',
+  'set-acs-tab',
+  'set-acs-task-page',
+  'set-acs-task-limit',
+  'set-detail-tab',
+  'set-settings-tab',
+  'toggle-detail-section',
+  'toggle-panel',
+  'toggle-sidebar',
+  'close-sidebar',
+  'close-tag-dialog',
+  'close-vendor-dialog',
+  'toggle-theme',
+  'toggle-language',
+  'toggle-auto-poll',
+  'reload-page',
+  'logout',
+]);
+
+function isActionAllowed(action) {
+  if (!isViewer()) return true;
+  return VIEWER_ALLOWED_ACTIONS.has(action);
+}
+
+function applyRoleUi() {
+  document.querySelectorAll('[data-page]').forEach((element) => {
+    const allowed = !element.dataset.page || canAccessPage(element.dataset.page);
+    element.hidden = !allowed;
+    element.style.display = allowed ? '' : 'none';
+  });
+
+  const view = $('#view');
+  if (!view) return;
+  if (isViewer()) {
+    view.querySelectorAll('[data-action]').forEach((element) => {
+      if (!isActionAllowed(element.dataset.action)) {
+        element.style.display = 'none';
+      }
+    });
+  }
+}
 
 let focusSnapshot = null;
 
@@ -87,9 +139,14 @@ function updateChrome() {
 }
 
 async function renderPage() {
+  if (!canAccessPage(state.page)) {
+    state.page = 'dashboard';
+    state.deviceId = null;
+  }
   syncUrlFromState();
   captureFocusState();
   updateChrome();
+  applyRoleUi();
 
   const view = $('#view');
   const renderer = PAGES[state.page] || renderDashboard;
@@ -106,6 +163,7 @@ async function renderPage() {
   }
 
   syncUrlFromState();
+  applyRoleUi();
   restoreFocusState();
   updateAutoPollUi();
 }
@@ -125,6 +183,11 @@ function bindEvents() {
   document.addEventListener('click', async (event) => {
     const element = event.target.closest('[data-action]');
     if (!element || element.disabled) return;
+
+    if (!isActionAllowed(element.dataset.action)) {
+      toast(t('Akses ditolak — role viewer hanya dapat melihat data'), 'error');
+      return;
+    }
 
     const handler = getAction(element.dataset.action);
     if (!handler) return;
@@ -179,6 +242,11 @@ function bindEvents() {
     const element = event.target.closest('[data-keydown]');
     if (!element) return;
 
+    if (!isActionAllowed(element.dataset.keydown)) {
+      toast(t('Akses ditolak — role viewer hanya dapat melihat data'), 'error');
+      return;
+    }
+
     const handler = getAction(element.dataset.keydown);
     if (!handler) return;
 
@@ -216,7 +284,7 @@ function bindEvents() {
 function startClock() {
   const update = () => {
     const clock = $('#clock');
-    if (clock) clock.textContent = new Date().toLocaleString(localeCode());
+    if (clock) clock.textContent = formatClock(new Date());
   };
   update();
   setInterval(update, 1000);
@@ -232,6 +300,7 @@ async function initApp() {
     ...deviceDetailActions,
     ...acsActions,
     ...settingsActions,
+    ...usersActions,
     ...faultsActions,
     ...importActions,
   });

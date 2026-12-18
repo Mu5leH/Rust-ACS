@@ -35,6 +35,7 @@ export const appActions = {
     } else if (page === 'acs') {
       state.acsTab = el.dataset.tab || 'vparams';
       state.acsTaskPage = 1;
+      state.acsTaskStatus = 'all';
     } else if (page === 'faults') {
       state.faultPage = 1;
     }

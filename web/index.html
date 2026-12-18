@@ -107,6 +107,7 @@
           <button type="button" class="icon-button" data-action="toggle-theme" title="Ganti tema" aria-label="Ganti tema" data-i18n-title="Ganti tema" data-i18n-aria-label="Ganti tema">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
+          <span class="status-pill" id="sessionUserBadge" hidden></span>
           <button type="button" class="icon-button" id="logoutBtn" data-action="logout" title="Keluar" aria-label="Keluar" data-i18n-title="Keluar" data-i18n-aria-label="Keluar" hidden>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
           </button>
@@ -174,6 +175,35 @@
         <button type="button" class="btn btn-ghost btn-sm" data-action="close-tag-dialog" data-i18n="Batal">Batal</button>
         <button type="button" class="btn btn-sm" id="tagDialogSave" data-action="save-device-tag" data-i18n="Simpan tag">
           Simpan tag
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="tag-dialog" id="firmwareDialog" aria-labelledby="firmwareDialogTitle">
+    <div class="tag-dialog-card">
+      <div class="tag-dialog-head">
+        <h3 id="firmwareDialogTitle" data-i18n="Push Firmware">Push Firmware</h3>
+        <button type="button" class="tag-dialog-close" data-action="close-firmware-dialog" aria-label="Tutup dialog" data-i18n-aria-label="Tutup dialog">
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+      <p class="tag-dialog-target" id="firmwareDialogTarget"></p>
+      <div class="field">
+        <label for="fw_file_id" data-i18n="File firmware di ACS">File firmware di ACS</label>
+        <select id="fw_file_id">
+          <option value="">— Pilih file firmware di ACS —</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="fw_url" data-i18n="Atau URL manual">Atau URL manual</label>
+        <input id="fw_url" class="mono" placeholder="http://.../firmware.bin" autocomplete="off">
+      </div>
+      <div class="form-error" id="firmwareDialogError" role="alert"></div>
+      <div class="tag-dialog-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="close-firmware-dialog" data-i18n="Batal">Batal</button>
+        <button type="button" class="btn btn-sm" data-action="submit-push-firmware" data-i18n="Kirim Firmware">
+          Kirim Firmware
         </button>
       </div>
     </div>

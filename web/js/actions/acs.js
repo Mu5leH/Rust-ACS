@@ -2,7 +2,6 @@ import { $, api, toast } from '../core/api.js';
 import { state } from '../core/state.js';
 import { refresh } from '../core/actions.js';
 import { t } from '../core/i18n.js';
-
 let searchTimer;
 
 const SCRIPT_TEMPLATES = {
@@ -78,6 +77,78 @@ export const acsActions = {
     state.acsTaskLimit = limit;
     state.acsTaskPage = 1;
     await refresh();
+  },
+
+  'set-acs-task-status': async (el) => {
+    state.acsTaskStatus = el.dataset.status || 'all';
+    state.acsTaskPage = 1;
+    await refresh();
+  },
+
+  'upload-acs-file': async () => {
+    const file = $('#fileUploadInput')?.files?.[0];
+    if (!file) {
+      toast(t('Pilih file firmware terlebih dahulu'), 'error');
+      return;
+    }
+    const fileId = file.name.trim();
+    if (!fileId) {
+      toast(t('Nama file tidak valid'), 'error');
+      return;
+    }
+    const fileType = $('#fileUploadType')?.value || '1 Firmware Upgrade Image';
+    const version = ($('#fileUploadVersion')?.value || '').trim();
+    toast(t('Mengunggah file firmware...', { file: fileId }));
+    try {
+      const response = await fetch(`/api/acs/files/${encodeURIComponent(fileId)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-File-Type': fileType,
+          'X-Version': version,
+        },
+        body: file,
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_) {}
+      if (response.ok && data.ok) {
+        toast(t('File firmware "{file}" diunggah ({size} B)', { file: fileId, size: data.file?.size ?? file.size }));
+        await refresh();
+      } else {
+        toast(data.error || t('Gagal mengunggah file firmware'), 'error');
+      }
+    } catch (error) {
+      toast(error?.message || t('Gagal mengunggah file firmware'), 'error');
+    }
+  },
+
+  'push-acs-file': async (el) => {
+    const fileId = el.dataset.id;
+    if (!fileId) return;
+    const query = prompt(t('Masukkan Device ID / Serial Number / PPPoE target:'), '');
+    if (!query || !query.trim()) return;
+    const q = query.trim();
+    const response = await api(`/api/devices?q=${encodeURIComponent(q)}&limit=10`);
+    const items = response.items || [];
+    if (!items.length) {
+      toast(t('Perangkat target tidak ditemukan'), 'error');
+      return;
+    }
+    const exact = items.find((d) => d.id === q || d.serial_number === q || d.pppoe_username === q);
+    const target = exact || (items.length === 1 ? items[0] : null);
+    if (!target) {
+      toast(t('Lebih dari satu perangkat cocok. Gunakan Device ID / Serial / PPPoE yang lebih spesifik.'), 'error');
+      return;
+    }
+    const label = target.model_name || target.id;
+    if (!confirm(t('Push firmware "{file}" ke {label} ({id})?', { file: fileId, label, id: target.id }))) return;
+    const result = await api(`/api/devices/${encodeURIComponent(target.id)}/download`, {
+      method: 'POST',
+      body: JSON.stringify({ file_id: fileId }),
+    });
+    toast(result.ok
+      ? t('Push firmware dikirim: {summon}', { summon: result.summon || 'OK' })
+      : (result.error || t('Push firmware gagal')), result.ok ? 'info' : 'error');
   },
 
   'apply-acs-template': (el) => {

@@ -2,10 +2,15 @@ import { api } from '../core/api.js';
 import { icon } from '../core/icons.js';
 import { t } from '../core/i18n.js';
 import { AUTO_POLL_OPTIONS, state } from '../core/state.js';
-import { esc, rxMeter } from '../core/utils.js';
+import { esc, formatUptime, rxMeter } from '../core/utils.js';
 
 export async function renderDashboard(view) {
-  const stats = await api('/api/stats');
+  const [stats, health] = await Promise.all([
+    api('/api/stats'),
+    api('/api/health'),
+  ]);
+  const healthTasks = health.tasks || {};
+  const healthDevices = health.devices || {};
 
   const total = Math.max(1, stats.total_devices || 0);
   const percent = (count) => ((count / total) * 100).toFixed(2);
@@ -14,6 +19,19 @@ export async function renderDashboard(view) {
   const vendorCount = vendors.length;
   const thresholds = stats.rx_thresholds || { optimal: -20, good: -24, alarm: -27 };
   const thr = (value) => Number(value).toFixed(1);
+  const activeDevices = Number(healthDevices.active ?? stats.online_devices ?? 0);
+  const staleDevices = Number(healthDevices.stale ?? 0);
+  const offlineDevices = Number(healthDevices.offline ?? stats.offline_devices ?? 0);
+  const pendingTasks = Number(healthTasks.pending ?? stats.pending_tasks ?? 0);
+  const runningTasks = Number(healthTasks.running ?? 0);
+  const waitingTransfer = Number(healthTasks.waiting_transfer ?? 0);
+  const failedTasks = Number(healthTasks.failed ?? 0);
+  const cancelledTasks = Number(healthTasks.cancelled ?? 0);
+  const doneTasks = Number(healthTasks.done ?? 0);
+  const pendingDevices = Number(healthDevices.pending_tasks ?? 0);
+  const sessionsActive = Number(health.sessions_active ?? 0);
+  const uptimeSeconds = Number(health.uptime_seconds ?? 0);
+  const backlogLevel = pendingTasks >= 500 || pendingDevices >= 150 ? 'danger' : pendingTasks >= 100 ? 'warn' : 'ok';
 
   view.innerHTML = `
     <div class="page dashboard-page">
@@ -72,14 +90,14 @@ export async function renderDashboard(view) {
         <div class="overview-cell">
           <a
             class="overview-cell-hit"
-            href="/devices?filter=online"
+            href="/devices?filter=active"
             data-action="open-overview"
             data-page="devices"
-            data-filter="online"
-            aria-label="${t('Lihat perangkat')} · ${t('Online')}"
-            title="${t('Lihat perangkat')} · ${t('Online')}">
-            <span class="overview-label">${t('Sedang online')}</span>
-            <strong class="overview-value text-accent">${esc(stats.online_devices)}</strong>
+            data-filter="active"
+            aria-label="${t('Lihat perangkat')} · ${t('Aktif')}"
+            title="${t('Lihat perangkat')} · ${t('Aktif')}">
+            <span class="overview-label">${t('Sedang aktif')}</span>
+            <strong class="overview-value text-accent">${esc(activeDevices)}</strong>
           </a>
           <a
             class="overview-note overview-note-link"
@@ -88,7 +106,7 @@ export async function renderDashboard(view) {
             data-page="devices"
             data-filter="offline"
             title="${t('Lihat perangkat')} · ${t('Offline')}">
-            ${t('{count} offline lebih dari 10 menit', { count: esc(stats.offline_devices) })}
+            ${t('{offline} offline · {stale} stale', { offline: esc(offlineDevices), stale: esc(staleDevices) })}
           </a>
         </div>
         <div class="overview-cell">
@@ -125,6 +143,53 @@ export async function renderDashboard(view) {
             title="${t('Riwayat fault')}">
             ${t('{count} fault tercatat', { count: esc(stats.total_faults) })}
           </a>
+        </div>
+      </section>
+
+      <section class="panel ops-panel ${backlogLevel === 'danger' ? 'ops-alert-danger' : backlogLevel === 'warn' ? 'ops-alert-warn' : ''}">
+        <div class="panel-head">
+          <div>
+            <h2>${t('Kesehatan operasional')}</h2>
+            <p>${t('Status realtime session CWMP, antrean task, dan aktivitas perangkat dari health check ACS.')}</p>
+          </div>
+          <span class="tag ${health.status === 'ok' ? 'tag-on' : 'tag-off'}">${health.status === 'ok' ? 'ACS OK' : 'ACS degraded'}</span>
+        </div>
+        <div class="panel-body">
+          <div class="ops-grid">
+            <div class="ops-card">
+              <span>${t('Session CWMP aktif')}</span>
+              <strong>${esc(sessionsActive)}</strong>
+              <small>${t('Uptime {value}', { value: formatUptime(uptimeSeconds) })}</small>
+            </div>
+            <div class="ops-card ${pendingTasks > 0 ? 'tone-warn' : ''}">
+              <span>${t('Task pending')}</span>
+              <strong>${esc(pendingTasks)}</strong>
+              <small>${t('{count} device terdampak', { count: pendingDevices })}</small>
+            </div>
+            <div class="ops-card">
+              <span>${t('Task berjalan')}</span>
+              <strong>${esc(runningTasks)}</strong>
+              <small>${t('Menunggu transfer: {count}', { count: waitingTransfer })}</small>
+            </div>
+            <div class="ops-card">
+              <span>${t('Selesai / gagal')}</span>
+              <strong>${esc(doneTasks)} / ${esc(failedTasks)}</strong>
+              <small>${t('Dibatalkan: {count}', { count: cancelledTasks })}</small>
+            </div>
+            <div class="ops-card">
+              <span>${t('Perangkat aktif')}</span>
+              <strong>${esc(activeDevices)}</strong>
+              <small>${t('{stale} stale · {offline} offline', { stale: esc(staleDevices), offline: esc(offlineDevices) })}</small>
+            </div>
+          </div>
+          ${pendingTasks >= 100 ? `
+            <div class="ops-backlog-row">
+              <strong>${t('Antrean task cukup tinggi: {count}', { count: pendingTasks })}</strong>
+              <span>${t('{count} device memiliki pending task. Cek filter Pending task di halaman Perangkat untuk melihat perangkat yang belum aktif.', { count: pendingDevices })}</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="open-overview" data-page="devices" data-filter="pending">
+                ${t('Lihat perangkat pending')}
+              </button>
+            </div>` : ''}
         </div>
       </section>
 

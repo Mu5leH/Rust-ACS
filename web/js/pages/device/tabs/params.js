@@ -2,13 +2,17 @@ import { esc } from '../../../core/utils.js';
 import { t } from '../../../core/i18n.js';
 
 export function renderParamsTab({ params, editButton }) {
-  const rows = params.map((param) => `
+  const rows = params.map((param) => {
+    const writable = param.writable !== false;
+    return `
     <tr>
-      <td>${editButton(param.path, param.value)}</td>
+      <td>${writable ? editButton(param.path, param.value) : `<span class="tag tag-off">${t('Read-only')}</span>`}</td>
       <td class="mono">${esc(param.path)}</td>
       <td class="mono">${esc(param.value)}</td>
       <td class="mono muted">${esc(param.param_type)}</td>
-    </tr>`).join('');
+      <td><span class="tag ${writable ? 'tag-on' : 'tag-warn'}">${writable ? t('Writable') : t('Read-only')}</span></td>
+    </tr>`;
+  }).join('');
 
   return `
     <input
@@ -25,6 +29,7 @@ export function renderParamsTab({ params, editButton }) {
             <th>${t('Parameter Path')}</th>
             <th>${t('Value')}</th>
             <th>${t('Type')}</th>
+            <th>${t('Writable')}</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>

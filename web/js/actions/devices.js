@@ -8,13 +8,37 @@ let searchTimer;
 
 export function updateBulkDevButton() {
   const count = state.selectedDeviceIds.size;
-  const button = $('#bulkDelDevBtn');
-  const counter = $('#bulkDelDevCnt');
-
-  if (button) button.hidden = count === 0;
-  if (counter) counter.textContent = String(count);
+  for (const [buttonSelector, counterSelector] of [
+    ['#bulkDelDevBtn', '#bulkDelDevCnt'],
+    ['#bulkSummonDevBtn', '#bulkSummonDevCnt'],
+  ]) {
+    const button = $(buttonSelector);
+    const counter = $(counterSelector);
+    if (button) button.hidden = count === 0;
+    if (counter) counter.textContent = String(count);
+  }
 
   updateAutoPollUi();
+}
+
+async function summonManyDevices(ids) {
+  const results = [];
+  let cursor = 0;
+  const workerCount = Math.min(4, ids.length);
+  const worker = async () => {
+    while (cursor < ids.length) {
+      const id = ids[cursor];
+      cursor += 1;
+      try {
+        const result = await api(`/api/devices/${encodeURIComponent(id)}/summon`, { method: 'POST' });
+        results.push({ id, ok: Boolean(result.ok), error: result.error || '' });
+      } catch (error) {
+        results.push({ id, ok: false, error: error?.message || t('Summon gagal') });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
 }
 
 function closeTagDialog() {
@@ -160,6 +184,22 @@ export const deviceActions = {
       await refresh();
     } else {
       toast(result.error || t('Gagal menghapus perangkat'), 'error');
+    }
+  },
+
+  'bulk-summon-devices': async () => {
+    const ids = [...state.selectedDeviceIds];
+    if (ids.length === 0) return;
+    if (!confirm(t('Kirim Connection Request (Summon) ke {count} perangkat terpilih?\n\nSummon berjalan bertahap (maks 4 paralel) dan perangkat dengan cooldown akan dilewati.', { count: ids.length }))) return;
+
+    toast(t('Mengirim Summon ke {count} perangkat...', { count: ids.length }));
+    const results = await summonManyDevices(ids);
+    const okCount = results.filter((item) => item.ok).length;
+    const failed = results.length - okCount;
+    toast(t('Summon selesai: {ok} sukses, {failed} gagal/cooldown', { ok: okCount, failed }), failed > 0 ? 'error' : 'info');
+    if (failed > 0) {
+      const firstError = results.find((item) => !item.ok)?.error;
+      if (firstError) toast(firstError, 'error');
     }
   },
 

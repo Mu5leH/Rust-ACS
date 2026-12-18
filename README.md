@@ -129,11 +129,18 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 <a id="fitur-cwmp"></a>
 ### 1. Core TR-069 / CWMP Engine (`:7547`)
 - Mendukung **TR-098 (`InternetGatewayDevice.`)** dan **TR-181 (`Device.`)**.
-- RPC lengkap: `Inform`, `GetParameterValues`, `SetParameterValues`, `AddObject`, `DeleteObject`, `Reboot`, `FactoryReset`, `Download` (Push Firmware).
+- RPC lengkap: `Inform`, `GetParameterValues`, `SetParameterValues`, `AddObject`, `DeleteObject`, `Reboot`, `FactoryReset`, `Download` (Push Firmware), `ScheduleDownload`, `CancelTransfer`, `GetParameterNames`, `GetParameterAttributes`, `SetParameterAttributes`, `TransferComplete`, `GetRPCMethods`, dan `ScheduleInform`.
+- **Path resolver TR-181**: path TR-098 yang dibangun otomatis (quick WiFi, provisioning, refresh) diterjemahkan ke namespace `Device.` sesuai model data perangkat.
+- **TransferComplete terkorrelasi**: status unduhan firmware diperbarui berdasarkan `CommandKey`, sukses/gagal dipetakan ke task dan fault log.
+- **Download / ScheduleDownload / CancelTransfer**: firmware dapat di-host lokal di ACS (`acs_files/`) dengan URL bertoken + expiry, dukungan HTTP `Range`, dan timeout `waiting_transfer` bila `TransferComplete` tidak datang. Token firmware di-refresh ulang saat dispatch agar tidak kedaluwarsa saat task antre/retry.
+- **Task control & operasional**: batalkan task via `DELETE /api/tasks/{id}`, bersihkan antrean pending per device via `POST /api/devices/{id}/tasks/clear`, `/api/health` melaporkan ringkasan status task + session aktif + uptime, `/metrics` tersedia dalam format Prometheus, detail device menyertakan `cwmp_requests` (audit 50 request CWMP terakhir), dan shutdown `SIGTERM` berjalan graceful dengan checkpoint WAL.
+- **Reliability event & antrean**: fallback event Inform `7 TRANSFER COMPLETE` menyelesaikan task transfer, event `1 BOOT`/reboot menggagalkan transfer yang belum selesai, riwayat 50 event Inform terakhir tersimpan, flag `writable` diekspos ke API/NBI, endpoint `GET/POST /api/devices/{id}/attributes`, batas task pending per device (`429` saat penuh), rate limit request CWMP per IP, perbandingan credential constant-time, dan cooldown + in-flight guard pada Summon/Connection Request.
+- **Diagnostics**: Ping dan **Traceroute** untuk TR-098 (`TraceRouteDiagnostics`) maupun TR-181 (`Device.IP.Diagnostics.TraceRoute`) via `POST /api/devices/{id}/traceroute`, dengan refresh hasil otomatis saat event `8 DIAGNOSTICS COMPLETE`.
 - **Auth CWMP opsional**: tanpa autentikasi atau **Basic Auth** (diatur dari Pengaturan).
 - **Summon Instan (Connection Request)**: No-Auth, Basic Auth, dan HTTP Digest (MD5 / SHA-256), fallback kredensial global.
 - **Connection Request otomatis**: kredensial dikelola dari Pengaturan global (default `acs` / `acs123`), dibaca dari ONT saat Inform dan disinkronkan saat Auto-sync aktif.
 - **Anti-fault `9005` otomatis**: auto-learn subtree `GetParameterValues` dan nama parameter `SetParameterValues` yang ditolak model ONT, lalu melewati parameter tersebut pada request berikutnya. Riwayat task di-prune otomatis (500 terbaru).
+- **Preset & provisioning native**: evaluasi `events`, `precondition`, dan aksi preset (`value`, `set_params`, `refresh`, `add_tag`/`remove_tag`, `reboot`, `factory_reset`, `download`) plus handler native untuk provision `bootstrap`, `default`, `inform`, `dns`, dan `disable_netsphere`. Script JS GenieACS yang belum punya handler native tidak dieksekusi (dilewati dengan aman); cooldown bisa diatur lewat setting `provision_cooldown_seconds` (default 60), dan DNS native bisa dioverride lewat `provision_dns_servers`.
 - **Refresh otomatis** modul WAN/Optik, WLAN, LAN, Hosts, Device Info, User Interface saat Inform.
 
 <a id="fitur-nbi"></a>
@@ -158,6 +165,12 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **LAN**: IP/DHCP/DNS, status port Ethernet 1–4, daftar host.
 - **Diagnostik**: Ping dari ONT, Full Scan root, NTP/Time.
 - **Tasks & Semua parameter** dengan pencarian/filter.
+- **Status perangkat Active / Stale / Offline** (berdasarkan `last_inform` + `PeriodicInformInterval`), filter *Pending task*, metadata `last_cwmp_request`, dan aksi *Summon terpilih* bertahap.
+- **Riwayat CWMP** per device (`cwmp_requests` + event Inform), **Parameter Attributes** + badge `Writable/Read-only`, dan **Traceroute** di tab Diagnostik.
+- **Firmware dari UI**: upload file ke storage ACS, pilih file lokal saat *Push Firmware* (atau URL manual), dan tombol Push dari tab Files.
+- **Task control**: batalkan task, bersihkan pending per device, filter status task + jumlahnya, tampilkan attempts/last_error.
+- **Dashboard health operasional** (session CWMP, task per status, device aktif/stale/offline, uptime) dan setting **rate limit CWMP per device/menit** di Pengaturan → Keamanan.
+- **Faults**: filter berdasarkan kode fault dan Device ID, plus link langsung ke detail perangkat.
 
 <a id="fitur-pengaturan"></a>
 ### 4. Pengaturan Lengkap
@@ -165,8 +178,8 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Ambang redaman optik** manual (`Optimal > Baik > Kritis`).
 - **Autentikasi NBI & CWMP** (tanpa auth / Basic Auth).
 - **Identitas aplikasi & logo** — upload hanya **PNG / JPG / WebP maks 2 MB** (SVG ditolak), otomatis diperkecil & dikompres ke maks 256×256 px agar halaman tetap cepat.
-- **Login admin**: wajib login aktif default, ganti password.
-- **Keamanan login**: rate limit **maks 5 percobaan gagal**, lockout **15 menit**; mengganti username/password admin langsung **mematikan semua sesi lama**.
+- **Multi akun & role**: kelola akun di **Pengaturan → Akun & Role** dengan role **Admin** (akses penuh), **Operator** (operasional perangkat/ACS/faults), dan **Viewer** (hanya baca). Login admin aktif default (`admin` / `admin123`).
+- **Keamanan login**: password disimpan ter-hash, rate limit **maks 5 percobaan gagal**, lockout **15 menit**; mengubah role/status/password akun langsung **mematikan sesi login akun tersebut**.
 - **Bulk provisioning tanpa script**: ubah URL ACS massal, ganti SuperUser Web GUI massal, atur Periodic Inform global, Auto-Set NTP.
 - **Vendor Profiles** bawaan untuk ZTE, Huawei, FiberHome, Nokia, CIOT/ZICG/RTEG/CMCC, VSOL, CDATA, Raisecom, BDCOM, Tenda, TP-Link, Netlink, Hioso, dll. Profil bisa **ditambah, diedit, dan dihapus** dari **Pengaturan → Vendor** atau halaman **Profil Vendor**; perubahan disimpan di database sehingga tidak tertimpa saat update/install ulang.
 
@@ -313,7 +326,34 @@ Penyebab umum:
 - `DB_PATH` (default `rust-acs.db`; service memakai `/opt/rust-acs/rust-acs.db`)
 - `PROFILES_DIR` (default `profiles`)
 - `DB_POOL_SIZE` (default `6`)
+- `CWMP_SESSION_TIMEOUT_SECS` (default `300`; sesi CWMP yang idle dibersihkan otomatis)
+- `CWMP_TASK_TIMEOUT_SECS` (default `120`; task tanpa respons CPE di-requeue dengan backoff)
+- `CWMP_SUMMON_TIMEOUT_SECS` (default `7`; timeout HTTP Connection Request / Summon)
+- `CWMP_SUMMON_COOLDOWN_SECS` (default `30`; cooldown per perangkat setelah Summon gagal, `0` menonaktifkan)
+- `CWMP_MAX_PENDING_TASKS_PER_DEVICE` (default `200`; batas task pending per device; API/NBI membalas `429` jika penuh)
+- `CWMP_RATE_LIMIT_PER_MIN` (default `1200`; batas request CWMP **per device/session** per menit, `0` menonaktifkan). Bisa dioverride lewat setting DB `cwmp_rate_limit_per_device_per_min` / `POST /api/settings`.
+- `CWMP_MAX_BODY_BYTES` (default `8388608` / 8 MB; batas body request CWMP, clamp 64 KB–64 MB)
+- `CWMP_TRANSFER_TIMEOUT_SECS` (default `1800`; task `waiting_transfer` gagal jika `TransferComplete` tidak diterima)
+- `ACS_FILES_DIR` (default `acs_files`; direktori penyimpanan firmware)
+- `ACS_FILE_MAX_BYTES` (default `134217728` / 128 MB; batas upload file firmware via NBI)
+- `ACS_FILE_TOKEN_TTL_SECS` (default `3600`; masa berlaku token URL firmware)
+- `ACS_FILE_TOKEN_SECRET` (opsional; secret HMAC token firmware; jika kosong dibuat otomatis dan disimpan di DB)
+- `ACS_PUBLIC_URL` (opsional; base URL CWMP publik untuk URL firmware bertoken, contoh `http://acs.example.id:7547`)
+- `FAULT_RETENTION_DAYS` (default `30`; hapus fault lebih lama dari N hari, `0` menonaktifkan)
+- `FAULT_RETENTION_MAX_ROWS` (default `5000`; batas jumlah fault terbaru, `0` menonaktifkan)
+- `FAULT_DEDUPE_WINDOW_SECS` (default `300`; fault identik per device/kode/message dalam jendela ini tidak dicatat ganda, `0` menonaktifkan)
+- `DB_MAINTENANCE_INTERVAL_SECS` (default `3600`; interval maintenance loop fault/orphan/optimize)
 - `RUST_LOG` (default service: `rust_acs=info,tower_http=warn`; set `rust_acs=debug` untuk diagnosa)
+
+### Maintenance Database
+Startup otomatis menghapus index lama yang redundan (`idx_device_params_dev`, `idx_device_params_path`) dan menjalankan maintenance ringan berkala (retensi fault, orphan settings, `PRAGMA optimize`). Untuk compact file SQLite secara aman, hentikan service lalu jalankan mode CLI (butuh ruang disk kosong ±2× ukuran DB untuk `VACUUM`):
+
+```bash
+sudo systemctl stop rust-acs
+sudo env DB_PATH=/opt/rust-acs/rust-acs.db /opt/rust-acs/rust-acs --maintenance
+sudo env DB_PATH=/opt/rust-acs/rust-acs.db /opt/rust-acs/rust-acs --vacuum
+sudo systemctl start rust-acs
+```
 
 ---
 
@@ -347,8 +387,9 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 ## 🔐 Keamanan
 
 - Login admin aktif secara default (`admin` / `admin123`) — **wajib diganti** sebelum diekspos ke publik.
+- Kelola multi akun di **Pengaturan → Akun & Role** dengan role **Admin**, **Operator**, dan **Viewer** (read-only).
 - Login dilindungi rate limit/lockout: **5 percobaan gagal → terkunci 15 menit** (per IP + username).
-- Mengganti username/password admin langsung mengakhiri **semua sesi login lama**.
+- Mengubah role, status, atau password akun langsung mengakhiri **semua sesi login akun tersebut**.
 - **Autentikasi NBI & CWMP** dapat diaktifkan/nonaktifkan terpisah lewat **Pengaturan → Autentikasi NBI & CWMP**.
 - Upload logo hanya **PNG / JPG / WebP** (maks 2 MB); SVG ditolak.
 - Kredensial Connection Request default `acs` / `acs123` dan dikelola otomatis dari pengaturan global.

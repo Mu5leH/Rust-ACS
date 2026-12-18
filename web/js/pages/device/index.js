@@ -1,7 +1,7 @@
 import { api } from '../../core/api.js';
 import { icon } from '../../core/icons.js';
 import { state } from '../../core/state.js';
-import { esc, formatUptime, isOnline } from '../../core/utils.js';
+import { activityInfo, esc, formatUptime } from '../../core/utils.js';
 import { t } from '../../core/i18n.js';
 import { createDeviceContext } from './context.js';
 import { bandBreakdownHtml, formatDbm } from './derive.js';
@@ -13,6 +13,8 @@ import { renderUserTab } from './tabs/user.js';
 import { renderDiagTab } from './tabs/diag.js';
 import { renderParamsTab } from './tabs/params.js';
 import { renderTasksTab } from './tabs/tasks.js';
+import { renderCwmpTab } from './tabs/cwmp.js';
+import { renderAttributesTab } from './tabs/attributes.js';
 
 const TAB_RENDERERS = {
   summary: renderSummaryTab,
@@ -21,8 +23,10 @@ const TAB_RENDERERS = {
   lan: renderLanTab,
   user: renderUserTab,
   diag: renderDiagTab,
+  attributes: renderAttributesTab,
   params: renderParamsTab,
   tasks: renderTasksTab,
+  cwmp: renderCwmpTab,
 };
 
 function tabButton(tab, label, iconName, activeTab, count) {
@@ -67,6 +71,10 @@ export async function renderDeviceDetail(view) {
   const device = response.device;
   const params = response.parameters || [];
   const tasks = response.tasks || [];
+  const cwmpRequests = response.cwmp_requests || [];
+  const parameterAttributes = response.parameter_attributes || {};
+  const rpcMethods = response.rpc_methods || [];
+  const informEventHistory = response.inform_event_history || [];
 
   if (!device) {
     view.innerHTML = `
@@ -82,8 +90,14 @@ export async function renderDeviceDetail(view) {
   }
 
   const context = createDeviceContext(device, params, tasks, response.thresholds, response.profile);
+  context.cwmpRequests = cwmpRequests;
+  context.parameterAttributes = parameterAttributes;
+  context.rpcMethods = rpcMethods;
+  context.informEventHistory = informEventHistory;
   const { optical, wifi } = context;
-  const online = isOnline(device.last_inform);
+  const intervalParam = params.find((p) => p.path.endsWith('.ManagementServer.PeriodicInformInterval'));
+  const informInterval = parseInt(intervalParam?.value || '', 10) || null;
+  const activity = activityInfo(device.last_inform, informInterval);
   const txPowerLabel = optical.tx != null
     ? t('TX {value}', { value: formatDbm(optical.tx, true) })
     : t('TX -');
@@ -120,9 +134,9 @@ export async function renderDeviceDetail(view) {
             </div>
           </div>
           <div class="detail-hero-right">
-            <span class="detail-status ${online ? 'online' : 'offline'}">
+            <span class="detail-status ${activity.key}" title="${esc(activity.detail)}">
               <span class="detail-status-dot" aria-hidden="true"></span>
-              ${online ? t('Online') : t('Offline')}
+              ${esc(activity.label)} · ${esc(activity.detail)}
             </span>
             <button
               type="button"
@@ -196,8 +210,10 @@ export async function renderDeviceDetail(view) {
           ${tabButton('lan', t('LAN'), 'lan', state.tab)}
           ${tabButton('user', t('User'), 'key', state.tab)}
           ${tabButton('diag', t('Diagnostik'), 'radio', state.tab)}
+          ${tabButton('attributes', t('Attributes'), 'key', state.tab)}
           ${tabButton('params', t('Semua parameter'), 'list', state.tab, params.length)}
           ${tabButton('tasks', t('Tasks'), 'check', state.tab, tasks.length)}
+          ${tabButton('cwmp', t('Riwayat CWMP'), 'clock', state.tab, cwmpRequests.length)}
         </div>
         <div id="tabBody" class="detail-tab-content"></div>
       </section>

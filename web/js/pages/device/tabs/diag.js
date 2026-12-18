@@ -7,11 +7,18 @@ export function renderDiagTab({ device, pmap, editCell }) {
     ? 'Device.IP.Diagnostics.IPPing'
     : 'InternetGatewayDevice.IPPingDiagnostics';
   const timePath = device.data_model === 'TR-181' ? 'Device.Time' : 'InternetGatewayDevice.Time';
+  const routePath = device.data_model === 'TR-181'
+    ? 'Device.IP.Diagnostics.TraceRoute'
+    : 'InternetGatewayDevice.TraceRouteDiagnostics';
   const rootPrefix = device.data_model === 'TR-181' ? 'Device.' : 'InternetGatewayDevice.';
   const ntpStatus = pmap[timePath + '.Status'] || '';
   const ntpSynced = ntpStatus.toLowerCase() === 'synchronized';
   const savedCount = parseInt(pmap[pingPath + '.NumberOfRepetitions'] || '4', 10);
   const pingCount = Number.isFinite(savedCount) ? Math.min(100, Math.max(1, savedCount)) : 4;
+  const routeData = pmap[routePath + '.RouteData'] || '';
+  const routeHops = parseInt(pmap[routePath + '.MaxHopCount'] || '30', 10) || 30;
+  const routeTries = parseInt(pmap[routePath + '.NumberOfTries'] || '3', 10) || 3;
+  const routeTimeout = parseInt(pmap[routePath + '.Timeout'] || '5000', 10) || 5000;
 
   return `
     <div class="subpanel">
@@ -65,7 +72,73 @@ export function renderDiagTab({ device, pmap, editCell }) {
       </table>
     </div>
 
-    <h4 class="mb-10">${t('Waktu & NTP server ONT')}</h4>
+    <div class="subpanel mt-14">
+      <h4 class="mb-10">${t('Traceroute dari modem ONT')}</h4>
+      <div class="row-wrap">
+        <input
+          id="tr_host"
+          class="mono input-host"
+          value="${esc(pmap[routePath + '.Host'] || '8.8.8.8')}"
+          placeholder="${t('Host tujuan traceroute')}">
+        <input
+          id="tr_hops"
+          class="input-narrow"
+          type="number"
+          min="1"
+          max="64"
+          value="${esc(routeHops)}"
+          title="${t('Max Hop Count')}"
+          aria-label="${t('Max Hop Count')}">
+        <input
+          id="tr_tries"
+          class="input-narrow"
+          type="number"
+          min="1"
+          max="10"
+          value="${esc(routeTries)}"
+          title="${t('Jumlah percobaan per hop')}"
+          aria-label="${t('Jumlah percobaan per hop')}">
+        <input
+          id="tr_timeout"
+          class="input-narrow"
+          type="number"
+          min="500"
+          max="60000"
+          step="500"
+          value="${esc(routeTimeout)}"
+          title="${t('Timeout (ms)')}"
+          aria-label="${t('Timeout (ms)')}">
+        <button type="button" class="btn btn-sm" data-action="run-traceroute" data-id="${esc(device.id)}">
+          ${icon('play', 'icon-sm')} ${t('Jalankan traceroute')}
+        </button>
+      </div>
+      <div class="table-wrap mt-12">
+        <table>
+          <tbody>
+            <tr>
+              <th class="w-210">${t('Diagnostics State')}</th>
+              <td class="mono"><strong>${esc(pmap[routePath + '.DiagnosticsState'] || '-')}</strong></td>
+              <th class="w-210">${t('Target Host')}</th>
+              <td class="mono">${esc(pmap[routePath + '.Host'] || '-')}</td>
+            </tr>
+            <tr>
+              <th>${t('Max Hop Count')}</th>
+              <td class="mono">${esc(pmap[routePath + '.MaxHopCount'] || '-')}</td>
+              <th>${t('Jumlah percobaan per hop')}</th>
+              <td class="mono">${esc(pmap[routePath + '.NumberOfTries'] || '-')}</td>
+            </tr>
+            <tr>
+              <th>${t('Timeout (ms)')}</th>
+              <td class="mono">${esc(pmap[routePath + '.Timeout'] || '-')}</td>
+              <th>${t('Route Data')}</th>
+              <td class="mono detail-break">${routeData ? `<pre class="diag-pre">${esc(routeData)}</pre>` : '-'}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <h4 class="mb-10 mt-14">${t('Waktu & NTP server ONT')}</h4>
     <div class="table-wrap">
       <table>
         <tbody>

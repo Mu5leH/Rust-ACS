@@ -37,7 +37,7 @@ export function renderBrandingSection(settings) {
       <div class="panel-head">
         <div>
           <h2>${t('Logo & akses admin')}</h2>
-          <p>${t('Ganti logo panel (PNG/JPG/WebP) dan atur kredensial login.')}</p>
+          <p>${t('Ganti logo panel (PNG/JPG/WebP), atur wajib login, dan kelola akun di tab Akun & Role.')}</p>
         </div>
       </div>
       <div class="panel-body">
@@ -63,15 +63,7 @@ export function renderBrandingSection(settings) {
                 <option value="false" ${!authOn ? 'selected' : ''}>${t('Nonaktif')}</option>
               </select>
             </div>
-            <div class="field mb-8">
-              <label for="s_admin_user">${t('Username admin')}</label>
-              <input id="s_admin_user" value="${esc(settings.admin_user || 'admin')}">
-            </div>
-            <div class="field mb-10">
-              <label for="s_admin_pass">${t('Password admin')}</label>
-              <input id="s_admin_pass" type="password" autocomplete="new-password" value="${esc(settings.admin_pass || 'admin123')}">
-              <p class="field-hint">${t('Mengganti username/password admin akan mengakhiri semua sesi login lama.')}</p>
-            </div>
+            <p class="field-hint">${t('Kelola multi akun dan role (admin, operator, viewer) di tab Akun & Role.')}</p>
             <button type="button" class="btn btn-sm" data-action="save-settings">
               ${icon('save', 'icon-sm')} ${t('Simpan pengaturan')}
             </button>

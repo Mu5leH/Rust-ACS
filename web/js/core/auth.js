@@ -1,13 +1,73 @@
 import { $, api, hideLoginOverlay, showLoginOverlay } from './api.js';
+import { state } from './state.js';
+
+const ADMIN_ONLY_PAGES = new Set(['settings', 'import', 'profiles']);
+
+export function authRole() {
+  return state.auth?.role || 'viewer';
+}
+
+export function isAdmin() {
+  return authRole() === 'admin';
+}
+
+export function isOperator() {
+  return authRole() === 'operator';
+}
+
+export function isViewer() {
+  return authRole() === 'viewer';
+}
+
+export function canAccessPage(page) {
+  if (isAdmin()) return true;
+  return !ADMIN_ONLY_PAGES.has(page);
+}
+
+function roleLabel(role) {
+  if (role === 'admin') return 'Admin';
+  if (role === 'operator') return 'Operator';
+  return 'Viewer';
+}
+
+function applySessionUi(result) {
+  state.auth = {
+    authenticated: Boolean(result?.authenticated),
+    auth_enabled: Boolean(result?.auth_enabled),
+    user: result?.user || '',
+    display_name: result?.display_name || result?.user || '',
+    role: result?.role || (result?.auth_enabled ? '' : 'admin'),
+  };
+
+  document.body.classList.remove('role-admin', 'role-operator', 'role-viewer');
+  if (state.auth.authenticated && state.auth.role) {
+    document.body.classList.add(`role-${state.auth.role}`);
+  }
+
+  const logoutButton = $('#logoutBtn');
+  if (logoutButton) {
+    logoutButton.hidden = !(state.auth.auth_enabled && state.auth.authenticated);
+  }
+
+  const badge = $('#sessionUserBadge');
+  if (badge) {
+    if (state.auth.authenticated && state.auth.auth_enabled && state.auth.user) {
+      const name = state.auth.display_name && state.auth.display_name !== state.auth.user
+        ? `${state.auth.display_name} (${state.auth.user})`
+        : state.auth.user;
+      badge.textContent = `${name} · ${roleLabel(state.auth.role)}`;
+      badge.hidden = false;
+    } else {
+      badge.textContent = '';
+      badge.hidden = true;
+    }
+  }
+}
 
 export async function checkAuth() {
   const result = await api('/api/auth/me');
-  const logoutButton = $('#logoutBtn');
+  applySessionUi(result);
   const shouldShowLogin = result.auth_enabled && !result.authenticated;
-
-  if (logoutButton) {
-    logoutButton.hidden = !(result.auth_enabled && result.authenticated);
-  }
 
   if (shouldShowLogin) showLoginOverlay();
   else hideLoginOverlay();

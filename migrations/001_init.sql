@@ -50,8 +50,6 @@ CREATE TABLE IF NOT EXISTS device_parameters (
     FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_device_params_dev ON device_parameters(device_id);
-CREATE INDEX IF NOT EXISTS idx_device_params_path ON device_parameters(path);
 CREATE INDEX IF NOT EXISTS idx_devices_last_inform ON devices(last_inform);
 CREATE INDEX IF NOT EXISTS idx_devices_rx_power ON devices(rx_power);
 CREATE INDEX IF NOT EXISTS idx_devices_manufacturer ON devices(manufacturer);
@@ -64,6 +62,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     payload TEXT NOT NULL DEFAULT '{}',       -- JSON payload
     status TEXT NOT NULL DEFAULT 'pending',   -- pending, running, done, failed
     result TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,      -- number of dispatch attempts
+    max_attempts INTEGER NOT NULL DEFAULT 3,  -- retry budget for transient failures/timeouts
+    next_retry_at TEXT,                       -- RFC3339; NULL means eligible immediately
+    claimed_at TEXT,                          -- RFC3339; set when task becomes running
+    last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
@@ -84,6 +87,19 @@ CREATE TABLE IF NOT EXISTS faults (
 );
 
 CREATE INDEX IF NOT EXISTS idx_faults_created_at ON faults(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS cwmp_request_log (
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_cwmp_request_log_device
+    ON cwmp_request_log(device_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS presets (
     id TEXT PRIMARY KEY,
@@ -129,6 +145,16 @@ INSERT OR IGNORE INTO presets (id, channel, weight, precondition, events, config
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    username TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL DEFAULT '',
+    password TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'viewer',       -- admin | operator | viewer
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Default settings

@@ -15,6 +15,83 @@ export function isOnline(timestamp) {
   return diff < 10 * 60 * 1000;
 }
 
+export function relativeTime(timestamp) {
+  if (!timestamp) return t('Belum pernah');
+  const time = new Date(timestamp).getTime();
+  if (!Number.isFinite(time)) return t('Belum pernah');
+  const diff = Math.max(0, Date.now() - time);
+  const seconds = Math.floor(diff / 1000);
+  if (seconds < 60) return t('{n} detik lalu', { n: seconds });
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return t('{n} menit lalu', { n: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t('{n} jam lalu', { n: hours });
+  const days = Math.floor(hours / 24);
+  return t('{n} hari lalu', { n: days });
+}
+
+export function activityInfo(timestamp, intervalSec = null) {
+  if (!timestamp) {
+    return {
+      key: 'offline',
+      label: t('Offline'),
+      className: 'tag-off',
+      detail: t('Belum pernah Inform'),
+    };
+  }
+  const time = new Date(timestamp).getTime();
+  if (!Number.isFinite(time)) {
+    return {
+      key: 'offline',
+      label: t('Offline'),
+      className: 'tag-off',
+      detail: t('Belum pernah Inform'),
+    };
+  }
+  const diff = Date.now() - time;
+  const parsedInterval = Number(intervalSec);
+  const intervalMs = Number.isFinite(parsedInterval) && parsedInterval > 0
+    ? parsedInterval * 1000
+    : 60 * 1000;
+  const activeLimit = Math.max(2 * 60 * 1000, Math.min(intervalMs * 2, 10 * 60 * 1000));
+  const detail = relativeTime(timestamp);
+  if (diff <= activeLimit) {
+    return { key: 'active', label: t('Aktif'), className: 'tag-on', detail };
+  }
+  if (diff <= 10 * 60 * 1000) {
+    return { key: 'stale', label: t('Stale'), className: 'tag-warn', detail };
+  }
+  return { key: 'offline', label: t('Offline'), className: 'tag-off', detail };
+}
+
+export function activityTag(timestamp, intervalSec = null) {
+  const info = activityInfo(timestamp, intervalSec);
+  return `<span class="tag ${info.className}">${esc(info.label)}</span>`;
+}
+
+export function taskStatusClass(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'done': return 'tag-on';
+    case 'failed': return 'tag-off';
+    case 'running': return 'tag-info';
+    case 'waiting_transfer': return 'tag-warn';
+    case 'cancelled': return 'tag-off';
+    default: return 'tag-warn';
+  }
+}
+
+export function taskStatusLabel(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'pending': return t('Pending');
+    case 'running': return t('Berjalan');
+    case 'waiting_transfer': return t('Menunggu TransferComplete');
+    case 'done': return t('Selesai');
+    case 'failed': return t('Gagal');
+    case 'cancelled': return t('Dibatalkan');
+    default: return status || '-';
+  }
+}
+
 export function formatUptime(seconds) {
   if (!seconds || seconds <= 0) return '-';
   const days = Math.floor(seconds / 86400);

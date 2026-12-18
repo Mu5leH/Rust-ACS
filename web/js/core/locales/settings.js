@@ -2,6 +2,7 @@ export const en = {
   // Settings modules
   'Operasional': 'Operations',
   'Refresh, interval & redaman': 'Refresh, intervals & optical power',
+  'Refresh, interval, redaman & zona waktu': 'Refresh, intervals, optical power & timezone',
   'Identitas': 'Identity',
   'Brand, logo & login admin': 'Brand, logo & admin login',
   'Keamanan': 'Security',
@@ -61,6 +62,21 @@ export const en = {
   'Simpan pengaturan auto-refresh': 'Save auto-refresh settings',
   'Terapkan interval ke ONT online': 'Apply interval to online ONTs',
   'Terapkan ke semua ONT': 'Apply to all ONTs',
+
+  // Timezone section
+  'Zona waktu & waktu sistem': 'Timezone & system time',
+  'Atur zona waktu untuk menampilkan jam dan stempel waktu di panel.':
+    'Set the timezone used to display the clock and timestamps in the panel.',
+  'Zona waktu': 'Timezone',
+  'Indonesia': 'Indonesia',
+  'UTC': 'UTC',
+  'Zona waktu lainnya': 'Other timezones',
+  'Data disimpan dalam UTC lalu dikonversi ke zona waktu ini saat ditampilkan di panel.':
+    'Data is stored in UTC and converted to this timezone when displayed in the panel.',
+  'Pratinjau waktu lokal': 'Local time preview',
+  'Contoh tampilan waktu untuk zona waktu yang dipilih.':
+    'Example time display for the selected timezone.',
+  'Simpan zona waktu': 'Save timezone',
 
   // Branding section
   'Identitas aplikasi': 'Application identity',
@@ -194,4 +210,52 @@ export const en = {
   '{count} profil': '{count} profiles',
   'Tambah vendor': 'Add vendor',
   'Belum ada profil vendor terpasang.': 'No vendor profiles installed yet.',
+
+  // Accounts & roles section
+  'Akun & Role': 'Accounts & Roles',
+  'Multi akun & hak akses': 'Multiple accounts & access rights',
+  'Akun & role': 'Accounts & roles',
+  'Kelola multi akun untuk akses panel UI beserta hak aksesnya.':
+    'Manage multiple accounts for UI panel access and their permissions.',
+  'Tambah akun': 'Add account',
+  'Nama tampilan': 'Display name',
+  'Opsional': 'Optional',
+  'Minimal 4 karakter': 'At least 4 characters',
+  'Wajib untuk akun baru. Kosongkan saat edit jika tidak ingin mengubah password.':
+    'Required for new accounts. Leave blank when editing to keep the current password.',
+  'Role': 'Role',
+  'Admin': 'Admin',
+  'Operator': 'Operator',
+  'Viewer': 'Viewer',
+  'Status akun': 'Account status',
+  'Simpan akun': 'Save account',
+  'Hak akses role': 'Role permissions',
+  'Akses penuh: perangkat, ACS, pengaturan, impor, dan kelola akun.':
+    'Full access: devices, ACS, settings, import, and account management.',
+  'Operasional perangkat, ACS, dan faults. Tidak dapat membuka pengaturan, impor, atau kelola akun.':
+    'Device operations, ACS, and faults. Cannot open settings, import, or account management.',
+  'Hanya melihat data dashboard, perangkat, ACS, dan faults tanpa mengubah apa pun.':
+    'View-only access to dashboard, devices, ACS, and faults without changing anything.',
+  'Mengubah role, status, atau password akun akan mengakhiri sesi login akun tersebut.':
+    'Changing an account role, status, or password will end that account login sessions.',
+  'Akun Anda': 'Your account',
+  'Edit akun': 'Edit account',
+  'Hapus akun': 'Delete account',
+  'Belum ada akun.': 'No accounts yet.',
+  'Edit akun: {username}': 'Edit account: {username}',
+  'Kosongkan password jika tidak ingin mengubahnya.':
+    'Leave the password blank if you do not want to change it.',
+  'Username wajib diisi': 'Username is required',
+  'Password minimal 4 karakter': 'Password must be at least 4 characters',
+  'Gagal menyimpan akun': 'Failed to save account',
+  'Akun {username} diperbarui': 'Account {username} updated',
+  'Akun {username} ditambahkan': 'Account {username} added',
+  'Akun {username} dihapus': 'Account {username} deleted',
+  'Gagal menghapus akun': 'Failed to delete account',
+  'Yakin hapus akun "{username}"?': 'Delete account "{username}"?',
+  'Akun tidak ditemukan': 'Account not found',
+  'Ganti logo panel (PNG/JPG/WebP), atur wajib login, dan kelola akun di tab Akun & Role.':
+    'Change the panel logo (PNG/JPG/WebP), configure required login, and manage accounts in the Accounts & Roles tab.',
+  'Kelola multi akun dan role (admin, operator, viewer) di tab Akun & Role.':
+    'Manage multiple accounts and roles (admin, operator, viewer) in the Accounts & Roles tab.',
 };

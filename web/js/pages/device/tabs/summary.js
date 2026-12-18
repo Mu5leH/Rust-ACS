@@ -1,7 +1,7 @@
-import { esc, formatUptime } from '../../../core/utils.js';
+import { esc, formatUptime, relativeTime } from '../../../core/utils.js';
 import { icon } from '../../../core/icons.js';
 import { state } from '../../../core/state.js';
-import { t } from '../../../core/i18n.js';
+import { formatDateTime, t } from '../../../core/i18n.js';
 import {
   bandBreakdownHtml,
   formatDbm,
@@ -60,6 +60,8 @@ export function renderSummaryTab({
   portMappings,
   wifi,
   thresholds,
+  tasks = [],
+  cwmpRequests = [],
 }) {
   const informPath = device.data_model === 'TR-181'
     ? 'Device.ManagementServer.PeriodicInformInterval'
@@ -98,6 +100,8 @@ export function renderSummaryTab({
     ? `${editCell(primaryVlan.path, primaryVlan.value)} <span class="detail-inline-note">${t('WAN utama')}</span>`
     : '-';
 
+  const pendingTaskCount = tasks.filter((task) => ['pending', 'running', 'waiting_transfer'].includes(task.status)).length;
+  const lastCwmpRequest = cwmpRequests.length ? cwmpRequests[0].created_at : '';
   const deviceInfoBody = `
     ${infoRow(t('Device ID'), `<span class="mono detail-break">${esc(device.id)}</span>`)}
     ${infoRow(t('Serial Number'), `<span class="mono">${esc(device.serial_number || '-')}</span>`)}
@@ -110,7 +114,9 @@ export function renderSummaryTab({
     ${infoRow(t('WAN MAC'), `<span class="mono">${esc(device.wan_mac || '-')}</span>`)}
     ${infoRow(t('TR-069 IP'), `<span class="mono">${esc(device.ip_address || '-')}</span>`)}
     ${infoRow(t('Uptime'), esc(formatUptime(device.uptime_seconds)))}
-    ${infoRow(t('Last Inform'), `<span class="mono">${esc(device.last_inform || '-')}</span>`)}`;
+    ${infoRow(t('Last Inform'), `<span class="mono">${esc(formatDateTime(device.last_inform))}</span> <span class="detail-inline-note">${esc(relativeTime(device.last_inform))}</span>`)}
+    ${infoRow(t('Last CWMP Request'), lastCwmpRequest ? `<span class="mono">${esc(formatDateTime(lastCwmpRequest))}</span> <span class="detail-inline-note">${esc(relativeTime(lastCwmpRequest))}</span>` : '-')}
+    ${infoRow(t('Pending / aktif task'), pendingTaskCount > 0 ? `<span class="tag tag-warn">${esc(t('{count} task', { count: pendingTaskCount }))}</span>` : '-')}`;
 
   const connectionBody = `
     ${infoRow(t('PPPoE Username'), esc(device.pppoe_username || '-'))}

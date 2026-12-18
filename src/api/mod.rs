@@ -4,7 +4,7 @@ use crate::integrations::importer;
 use crate::vendor::{VendorEngine, VendorProfile};
 use axum::{
     body::Bytes,
-    extract::{ConnectInfo, Path, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::IntoResponse,
@@ -13,7 +13,7 @@ use axum::{
 };
 use rust_embed::RustEmbed;
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,11 +24,20 @@ use tower_http::cors::CorsLayer;
 struct WebAssets;
 
 #[derive(Clone)]
+pub struct AuthSession {
+    pub username: String,
+    pub display_name: String,
+    pub role: String,
+}
+
+#[derive(Clone)]
 pub struct ApiState {
     pub db: Db,
     pub vendor: VendorEngine,
-    pub auth_tokens: Arc<Mutex<HashSet<String>>>,
+    pub auth_tokens: Arc<Mutex<HashMap<String, AuthSession>>>,
     pub login_limits: Arc<Mutex<HashMap<String, LoginAttempt>>>,
+    pub sessions: Arc<Mutex<HashMap<String, cwmp::CwmpSession>>>,
+    pub started_at: Instant,
 }
 
 const LOGIN_MAX_FAILURES: u32 = 5;
@@ -47,6 +56,8 @@ pub struct PaginationQuery {
     pub page: Option<u32>,
     pub limit: Option<u32>,
     pub device_id: Option<String>,
+    pub status: Option<String>,
+    pub code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -90,15 +101,31 @@ pub struct DeleteObjReq {
 
 #[derive(Deserialize)]
 pub struct PushFirmwareReq {
-    pub file_type: Option<String>,
+    #[serde(default)]
     pub url: String,
+    pub file_type: Option<String>,
     pub size: Option<u64>,
+    #[serde(default, alias = "fileName", alias = "file_name", alias = "acs_file_id")]
+    pub file_id: Option<String>,
+    #[serde(default, alias = "acsUrl", alias = "acs_base_url", alias = "base_url")]
+    pub acs_url: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct PingDiagReq {
     pub host: String,
     pub count: Option<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct TraceRouteReq {
+    pub host: String,
+    #[serde(default, alias = "maxHops")]
+    pub max_hops: Option<u32>,
+    #[serde(default)]
+    pub tries: Option<u32>,
+    #[serde(default, alias = "timeoutMs")]
+    pub timeout_ms: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -152,16 +179,48 @@ pub struct LoginReq {
 }
 
 #[derive(Deserialize)]
+pub struct CreateUserReq {
+    pub username: String,
+    #[serde(default)]
+    pub display_name: String,
+    pub password: String,
+    pub role: String,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateUserReq {
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    pub role: String,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
 pub struct BulkDeleteStrReq {
     pub ids: Vec<String>,
 }
 
 pub fn admin_router(state: ApiState) -> Router {
+    let max_upload_bytes: usize = std::env::var("ACS_FILE_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(|v: usize| v.clamp(1024 * 1024, 1024 * 1024 * 1024))
+        .unwrap_or(128 * 1024 * 1024);
     Router::new()
         .route("/api/health", get(health))
+        .route("/metrics", get(metrics))
         .route("/api/auth/me", get(auth_me))
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/logout", post(auth_logout))
+        .route("/api/branding", get(get_branding))
+        .route("/api/users", get(list_users).post(create_user))
+        .route(
+            "/api/users/{username}",
+            put(update_user).delete(delete_user),
+        )
         .route("/api/logo", get(get_logo).delete(delete_logo))
         .route("/api/upload-logo", post(upload_logo))
         .route("/api/stats", get(get_stats))
@@ -182,13 +241,19 @@ pub fn admin_router(state: ApiState) -> Router {
         .route("/api/devices/{id}/refresh", post(refresh_device))
         .route("/api/devices/{id}/full-scan", post(full_scan_device))
         .route("/api/devices/{id}/ping", post(ping_diag_device))
+        .route("/api/devices/{id}/traceroute", post(traceroute_diag_device))
         .route("/api/devices/{id}/reboot", post(reboot_device))
         .route("/api/devices/{id}/factory-reset", post(factory_reset_device))
         .route("/api/devices/{id}/delete-object", post(delete_device_object))
         .route("/api/devices/{id}/download", post(push_firmware_device))
+        .route("/api/devices/{id}/tasks/clear", post(clear_pending_tasks_api))
         .route("/api/devices/{id}/tags", post(add_device_tag))
         .route("/api/devices/{id}/tags/{tag}", delete(remove_device_tag))
         .route("/api/devices/{id}/params", get(get_device_params_page).post(set_device_params))
+        .route(
+            "/api/devices/{id}/attributes",
+            get(get_device_attributes).post(set_device_attributes),
+        )
         .route("/api/devices/{id}/wifi", post(quick_update_wifi))
         .route("/api/devices/{id}/add-wan", post(add_wan_config))
         .route("/api/devices/{id}/add-port-mapping", post(add_port_mapping))
@@ -201,13 +266,18 @@ pub fn admin_router(state: ApiState) -> Router {
         .route("/api/acs/virtual_parameters", get(acs_list_vparams).post(acs_save_vparam))
         .route("/api/acs/virtual_parameters/{id}", delete(acs_delete_vparam))
         .route("/api/acs/files", get(acs_list_files))
-        .route("/api/acs/files/{id}", delete(acs_delete_file))
+        .route(
+            "/api/acs/files/{id}",
+            delete(acs_delete_file).post(acs_upload_file),
+        )
         .route("/api/tasks", get(list_tasks))
+        .route("/api/tasks/{id}", delete(cancel_task_api))
         .route("/api/faults", get(list_faults).delete(clear_faults))
         .route("/api/settings", get(get_settings).post(save_settings))
         .route("/api/import/genieacs", post(import_genieacs))
         .route("/", get(serve_admin_index))
         .route("/{*path}", get(serve_static))
+        .layer(DefaultBodyLimit::max(max_upload_bytes))
         .layer(middleware::from_fn_with_state(state.clone(), require_admin_auth))
         .layer(CorsLayer::permissive())
         .with_state(state)
@@ -218,22 +288,59 @@ async fn require_admin_auth(
     req: Request,
     next: Next,
 ) -> impl IntoResponse {
-    let path = req.uri().path();
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
     let is_protected_api = path.starts_with("/api/")
         && path != "/api/health"
         && path != "/api/logo"
+        && path != "/api/branding"
         && !path.starts_with("/api/auth/");
 
     if is_protected_api {
         let s = st.db.get_all_settings().unwrap_or_default();
-        if s.get("auth_enabled").map(|v| v == "true").unwrap_or(false) {
-            let authed = extract_auth_cookie(req.headers())
-                .map(|tok| st.auth_tokens.lock().unwrap().contains(&tok))
-                .unwrap_or(false);
-            if !authed {
+        let auth_enabled = s.get("auth_enabled").map(|v| v == "true").unwrap_or(false);
+        if auth_enabled {
+            let session = extract_auth_cookie(req.headers())
+                .and_then(|tok| st.auth_tokens.lock().unwrap().get(&tok).cloned());
+            let Some(session) = session else {
                 return (
                     StatusCode::UNAUTHORIZED,
                     Json(serde_json::json!({ "ok": false, "error": "Unauthorized — silakan login terlebih dahulu" })),
+                )
+                    .into_response();
+            };
+
+            let is_admin_only = path == "/api/settings"
+                || path.starts_with("/api/users")
+                || path.starts_with("/api/import/")
+                || path == "/api/upload-logo"
+                || (path == "/api/logo" && method != axum::http::Method::GET)
+                || (path.starts_with("/api/profiles")
+                    && method != axum::http::Method::GET
+                    && method != axum::http::Method::HEAD);
+
+            if is_admin_only && session.role != "admin" {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "error": "Akses ditolak — hanya admin yang dapat mengakses fitur ini"
+                    })),
+                )
+                    .into_response();
+            }
+
+            let is_read_only_method = matches!(
+                method,
+                axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+            );
+            if session.role != "admin" && session.role != "operator" && !is_read_only_method {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "error": "Akses ditolak — role viewer hanya dapat melihat data"
+                    })),
                 )
                     .into_response();
             }
@@ -254,12 +361,108 @@ where
     }
 }
 
-async fn health() -> impl IntoResponse {
-    Json(serde_json::json!({
-        "status": "ok",
-        "app": "rust-acs",
-        "version": env!("CARGO_PKG_VERSION")
-    }))
+async fn health(State(st): State<ApiState>) -> impl IntoResponse {
+    let db = st.db.clone();
+    let sessions_active = st.sessions.lock().map(|m| m.len()).unwrap_or(0);
+    let uptime_seconds = st.started_at.elapsed().as_secs();
+    match run_blocking(move || db.ops_metrics()).await {
+        Ok(metrics) => {
+            let mut tasks = serde_json::Map::new();
+            for status in [
+                "pending",
+                "running",
+                "waiting_transfer",
+                "done",
+                "failed",
+                "cancelled",
+            ] {
+                let value = metrics
+                    .get(&format!("tasks_{}", status))
+                    .copied()
+                    .unwrap_or(0);
+                tasks.insert(status.to_string(), serde_json::json!(value));
+            }
+            let devices = serde_json::json!({
+                "total": metrics.get("devices_total").copied().unwrap_or(0),
+                "online": metrics.get("devices_online").copied().unwrap_or(0),
+                "offline": metrics.get("devices_offline").copied().unwrap_or(0),
+                "active": metrics.get("devices_active").copied().unwrap_or(0),
+                "stale": metrics.get("devices_stale").copied().unwrap_or(0),
+                "pending_tasks": metrics.get("devices_pending_tasks").copied().unwrap_or(0),
+            });
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "ok",
+                    "app": "rust-acs",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "db": "ok",
+                    "tasks": tasks,
+                    "devices": devices,
+                    "sessions_active": sessions_active,
+                    "uptime_seconds": uptime_seconds
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "status": "degraded",
+                "app": "rust-acs",
+                "version": env!("CARGO_PKG_VERSION"),
+                "db": "error",
+                "error": e,
+                "sessions_active": sessions_active,
+                "uptime_seconds": uptime_seconds
+            })),
+        ),
+    }
+}
+
+async fn metrics(State(st): State<ApiState>) -> impl IntoResponse {
+    let db = st.db.clone();
+    match run_blocking(move || db.ops_metrics()).await {
+        Ok(metrics) => {
+            let sessions_active = st.sessions.lock().map(|m| m.len()).unwrap_or(0);
+            let uptime_seconds = st.started_at.elapsed().as_secs();
+            let mut keys: Vec<String> = metrics.keys().cloned().collect();
+            keys.sort();
+            let mut out = String::new();
+            out.push_str("# HELP rust_acs_info Rust-ACS build info\n");
+            out.push_str("# TYPE rust_acs_info gauge\n");
+            out.push_str(&format!(
+                "rust_acs_info{{version=\"{}\"}} 1\n",
+                env!("CARGO_PKG_VERSION")
+            ));
+            for key in keys {
+                let value = metrics.get(&key).copied().unwrap_or(0);
+                out.push_str(&format!(
+                    "# TYPE rust_acs_{} gauge\nrust_acs_{} {}\n",
+                    key, key, value
+                ));
+            }
+            out.push_str("# TYPE rust_acs_cwmp_sessions_active gauge\n");
+            out.push_str(&format!(
+                "rust_acs_cwmp_sessions_active {}\n",
+                sessions_active
+            ));
+            out.push_str("# TYPE rust_acs_uptime_seconds gauge\n");
+            out.push_str(&format!("rust_acs_uptime_seconds {}\n", uptime_seconds));
+            (
+                [(
+                    header::CONTENT_TYPE,
+                    "text/plain; version=0.0.4; charset=utf-8",
+                )],
+                out,
+            )
+                .into_response()
+        }
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("# error: {}\n", e),
+        )
+            .into_response(),
+    }
 }
 
 async fn get_stats(State(st): State<ApiState>) -> impl IntoResponse {
@@ -331,8 +534,36 @@ async fn list_devices(
     Query(q): Query<DeviceListQuery>,
 ) -> impl IntoResponse {
     let db = st.db.clone();
-    match run_blocking(move || db.list_devices_page(&q)).await {
-        Ok(page) => (StatusCode::OK, Json(serde_json::to_value(page).unwrap())),
+    let result = run_blocking(move || -> anyhow::Result<serde_json::Value> {
+        let page = db.list_devices_page(&q)?;
+        let ids: Vec<String> = page.page.items.iter().map(|d| d.id.clone()).collect();
+        let meta = db.device_runtime_meta(&ids)?;
+        let mut value = serde_json::to_value(&page)?;
+        if let Some(items) = value.get_mut("items").and_then(|v| v.as_array_mut()) {
+            for item in items.iter_mut() {
+                let Some(id) = item.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+                    continue;
+                };
+                if let Some(m) = meta.get(&id) {
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.insert("pending_tasks".to_string(), serde_json::json!(m.pending_tasks));
+                        obj.insert(
+                            "last_cwmp_request".to_string(),
+                            serde_json::json!(m.last_cwmp_request),
+                        );
+                        obj.insert(
+                            "periodic_inform_interval".to_string(),
+                            serde_json::json!(m.periodic_inform_interval),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(value)
+    })
+    .await;
+    match result {
+        Ok(page) => (StatusCode::OK, Json(page)),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e })),
@@ -355,12 +586,30 @@ async fn get_device_detail(
         let tasks = db.list_tasks(Some(&device_id)).unwrap_or_default();
         let thresholds = db.get_rx_thresholds().unwrap_or_default();
         let profile = vendor.profile_for_device(&dev.oui, &dev.manufacturer, &dev.model_name);
+        let settings = db.get_all_settings().unwrap_or_default();
+        let parameter_attributes = settings
+            .get(&format!("param_attributes::{}", device_id))
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let rpc_methods = settings
+            .get(&format!("rpc_methods::{}", device_id))
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .unwrap_or_else(|| serde_json::json!([]));
+        let inform_event_history = settings
+            .get(&format!("inform_event_history::{}", device_id))
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .unwrap_or_else(|| serde_json::json!([]));
+        let cwmp_requests = db.list_cwmp_requests(&device_id).unwrap_or_default();
         Ok(Some(serde_json::json!({
             "device": dev,
             "parameters": params,
             "tasks": tasks,
             "thresholds": thresholds,
-            "profile": profile
+            "profile": profile,
+            "parameter_attributes": parameter_attributes,
+            "rpc_methods": rpc_methods,
+            "inform_event_history": inform_event_history,
+            "cwmp_requests": cwmp_requests
         })))
     })
     .await;
@@ -419,6 +668,13 @@ async fn bulk_delete_devices(
 
 fn default_true() -> bool {
     true
+}
+
+fn queue_full_response(e: anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+    )
 }
 
 #[derive(Deserialize)]
@@ -1153,10 +1409,10 @@ async fn reboot_device(
             Json(serde_json::json!({ "ok": false, "error": "Device not found" })),
         );
     };
-    let tid = st
-        .db
-        .enqueue_task(&id, "reboot", &serde_json::json!({}))
-        .unwrap_or_default();
+    let tid = match st.db.enqueue_task(&id, "reboot", &serde_json::json!({})) {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
     let summon_res = cwmp::summon_device(
         &dev.connection_request_url,
         &dev.connection_request_user,
@@ -1195,10 +1451,14 @@ async fn set_device_params(
             })
         })
         .collect();
-    let tid = st
-        .db
-        .enqueue_task(&id, "set_params", &serde_json::json!({ "params": items }))
-        .unwrap_or_default();
+    let tid = match st.db.enqueue_task(
+        &id,
+        "set_params",
+        &serde_json::json!({ "params": items }),
+    ) {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
 
     let summon_msg = if req.summon.unwrap_or(true) {
         cwmp::summon_device(
@@ -1286,10 +1546,13 @@ async fn quick_update_wifi(
             Json(serde_json::json!({ "ok": false, "error": "Isi SSID, Security Mode, atau Password (min 8 karakter)" })),
         );
     }
-    let tid = st
+    let tid = match st
         .db
         .enqueue_task(&id, "set_params", &serde_json::json!({ "params": updates }))
-        .unwrap_or_default();
+    {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
     let summon_msg = cwmp::summon_device(
         &dev.connection_request_url,
         &dev.connection_request_user,
@@ -1310,7 +1573,10 @@ async fn factory_reset_device(
     let Some(dev) = st.db.get_device(&id).ok().flatten() else {
         return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "ok": false, "error": "Device not found" })));
     };
-    let tid = st.db.enqueue_task(&id, "factory_reset", &serde_json::json!({})).unwrap_or_default();
+    let tid = match st.db.enqueue_task(&id, "factory_reset", &serde_json::json!({})) {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
     let summon = cwmp::summon_device(&dev.connection_request_url, &dev.connection_request_user, &dev.connection_request_pass)
         .await
         .unwrap_or_else(|e| format!("Queued ({})", e));
@@ -1329,34 +1595,160 @@ async fn delete_device_object(
     if !obj.ends_with('.') {
         obj.push('.');
     }
-    let tid = st.db.enqueue_task(&id, "delete_object", &serde_json::json!({ "object_name": obj })).unwrap_or_default();
+    let tid = match st
+        .db
+        .enqueue_task(&id, "delete_object", &serde_json::json!({ "object_name": obj }))
+    {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
     let summon = cwmp::summon_device(&dev.connection_request_url, &dev.connection_request_user, &dev.connection_request_pass)
         .await
         .unwrap_or_else(|e| format!("Queued ({})", e));
     (StatusCode::OK, Json(serde_json::json!({ "ok": true, "task_id": tid, "summon": summon })))
 }
 
+fn resolve_cwmp_public_base(
+    st: &ApiState,
+    request_base: Option<&str>,
+    headers: &HeaderMap,
+) -> String {
+    if let Some(base) = request_base.map(str::trim).filter(|s| !s.is_empty()) {
+        return base.trim_end_matches('/').to_string();
+    }
+    if let Ok(base) = std::env::var("ACS_PUBLIC_URL") {
+        let trimmed = base.trim().trim_end_matches('/').to_string();
+        if !trimmed.is_empty() {
+            return trimmed;
+        }
+    }
+    if let Some(base) = st
+        .db
+        .get_all_settings()
+        .ok()
+        .and_then(|s| s.get("acs_public_url").cloned())
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return base;
+    }
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').next().unwrap_or("http").trim())
+        .filter(|v| *v == "http" || *v == "https")
+        .unwrap_or("http");
+    let forwarded = headers
+        .get("x-forwarded-host")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').next().unwrap_or("").trim().to_string())
+        .filter(|s| !s.is_empty());
+    let host_header = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("127.0.0.1")
+        .trim();
+    let host = if let Some(fh) = forwarded {
+        fh
+    } else if host_header.starts_with('[') {
+        host_header
+            .find(']')
+            .map(|i| host_header[..=i].to_string())
+            .unwrap_or_else(|| host_header.to_string())
+    } else {
+        host_header
+            .split(':')
+            .next()
+            .unwrap_or("127.0.0.1")
+            .to_string()
+    };
+    let cwmp_port: u16 = std::env::var("CWMP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7547);
+    let has_port = if host.starts_with('[') {
+        host.contains("]:")
+    } else {
+        host.contains(':')
+    };
+    if has_port {
+        format!("{}://{}", proto, host)
+    } else {
+        format!("{}://{}:{}", proto, host, cwmp_port)
+    }
+}
+
 async fn push_firmware_device(
     State(st): State<ApiState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<PushFirmwareReq>,
 ) -> impl IntoResponse {
     let Some(dev) = st.db.get_device(&id).ok().flatten() else {
         return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "ok": false, "error": "Device not found" })));
     };
-    if req.url.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": "URL Firmware wajib diisi" })));
+    let mut url = req.url.trim().to_string();
+    let mut file_type = req.file_type;
+    let mut size = req.size;
+    let mut base_url: Option<String> = None;
+    let file_id = req
+        .file_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    if let Some(ref fid) = file_id {
+        let Some(rec) = st.db.get_acs_file(fid).ok().flatten() else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "ok": false, "error": "File firmware tidak ditemukan" })),
+            );
+        };
+        if !cwmp::files::file_path(fid).is_file() {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "ok": false, "error": "File firmware tidak ada di storage" })),
+            );
+        }
+        let base = resolve_cwmp_public_base(&st, req.acs_url.as_deref(), &headers);
+        let token = cwmp::files::make_file_token(&st.db, fid);
+        url = format!("{}/acs-files/{}", base.trim_end_matches('/'), token);
+        base_url = Some(base);
+        if file_type.is_none() {
+            file_type = Some(rec.file_type.clone());
+        }
+        if size.is_none() {
+            size = Some(rec.size.max(0) as u64);
+        }
+    }
+    if url.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "URL firmware atau file_id wajib diisi"
+            })),
+        );
     }
     let payload = serde_json::json!({
-        "file_type": req.file_type.unwrap_or_else(|| "1 Firmware Upgrade Image".to_string()),
-        "url": req.url.trim(),
-        "size": req.size.unwrap_or(0)
+        "file_type": file_type.unwrap_or_else(|| "1 Firmware Upgrade Image".to_string()),
+        "url": url,
+        "size": size.unwrap_or(0),
+        "file_id": file_id,
+        "base_url": base_url,
+        "url_expires_in": if file_id.is_some() { Some(cwmp::files::file_token_ttl_secs()) } else { None }
     });
-    let tid = st.db.enqueue_task(&id, "download", &payload).unwrap_or_default();
+    let tid = match st.db.enqueue_task(&id, "download", &payload) {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
     let summon = cwmp::summon_device(&dev.connection_request_url, &dev.connection_request_user, &dev.connection_request_pass)
         .await
         .unwrap_or_else(|e| format!("Queued ({})", e));
-    (StatusCode::OK, Json(serde_json::json!({ "ok": true, "task_id": tid, "summon": summon })))
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "ok": true, "task_id": tid, "url": url, "summon": summon })),
+    )
 }
 
 async fn full_scan_device(
@@ -1367,10 +1759,13 @@ async fn full_scan_device(
         return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "ok": false, "error": "Device not found" })));
     };
     let root = if dev.data_model == "TR-181" { "Device." } else { "InternetGatewayDevice." };
-    let tid = st
+    let tid = match st
         .db
         .enqueue_task(&id, "get_params", &serde_json::json!({ "paths": [root] }))
-        .unwrap_or_default();
+    {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
     let summon = cwmp::summon_device(&dev.connection_request_url, &dev.connection_request_user, &dev.connection_request_pass)
         .await
         .unwrap_or_else(|e| format!("Queued ({})", e));
@@ -1397,10 +1792,13 @@ async fn ping_diag_device(
         serde_json::json!({ "name": format!("{}.Timeout", prefix), "value": "2000", "type": "xsd:unsignedInt" }),
         serde_json::json!({ "name": format!("{}.DiagnosticsState", prefix), "value": "Requested", "type": "xsd:string" }),
     ];
-    let tid = st
+    let tid = match st
         .db
         .enqueue_task(&id, "set_params", &serde_json::json!({ "params": updates }))
-        .unwrap_or_default();
+    {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
     let _ = st
         .db
         .enqueue_task(&id, "get_params", &serde_json::json!({ "paths": [format!("{}.", prefix)] }));
@@ -1408,6 +1806,73 @@ async fn ping_diag_device(
         .await
         .unwrap_or_else(|e| format!("Queued ({})", e));
     (StatusCode::OK, Json(serde_json::json!({ "ok": true, "task_id": tid, "host": host, "summon": summon })))
+}
+
+async fn traceroute_diag_device(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(req): Json<TraceRouteReq>,
+) -> impl IntoResponse {
+    let Some(dev) = st.db.get_device(&id).ok().flatten() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Device not found" })),
+        );
+    };
+    let host = req.host.trim();
+    if host.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": "Host tujuan traceroute wajib diisi" })),
+        );
+    }
+    let max_hops = req.max_hops.unwrap_or(30).clamp(1, 64);
+    let tries = req.tries.unwrap_or(3).clamp(1, 10);
+    let timeout_ms = req.timeout_ms.unwrap_or(5000).clamp(500, 60_000);
+    let prefix = if dev.data_model == "TR-181" {
+        "Device.IP.Diagnostics.TraceRoute"
+    } else {
+        "InternetGatewayDevice.TraceRouteDiagnostics"
+    };
+    let updates = vec![
+        serde_json::json!({ "name": format!("{}.Host", prefix), "value": host, "type": "xsd:string" }),
+        serde_json::json!({ "name": format!("{}.NumberOfTries", prefix), "value": tries.to_string(), "type": "xsd:unsignedInt" }),
+        serde_json::json!({ "name": format!("{}.MaxHopCount", prefix), "value": max_hops.to_string(), "type": "xsd:unsignedInt" }),
+        serde_json::json!({ "name": format!("{}.Timeout", prefix), "value": timeout_ms.to_string(), "type": "xsd:unsignedInt" }),
+        serde_json::json!({ "name": format!("{}.DiagnosticsState", prefix), "value": "Requested", "type": "xsd:string" }),
+    ];
+    let tid = match st
+        .db
+        .enqueue_task(&id, "set_params", &serde_json::json!({ "params": updates }))
+    {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
+    let _ = st.db.enqueue_task(
+        &id,
+        "get_params",
+        &serde_json::json!({ "paths": [format!("{}.", prefix)] }),
+    );
+    let summon = cwmp::summon_device(
+        &dev.connection_request_url,
+        &dev.connection_request_user,
+        &dev.connection_request_pass,
+    )
+    .await
+    .unwrap_or_else(|e| format!("Queued ({})", e));
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "task_id": tid,
+            "host": host,
+            "max_hops": max_hops,
+            "tries": tries,
+            "timeout_ms": timeout_ms,
+            "prefix": prefix,
+            "summon": summon
+        })),
+    )
 }
 
 async fn add_device_tag(
@@ -1441,16 +1906,218 @@ async fn remove_device_tag(
     (StatusCode::NOT_FOUND, Json(serde_json::json!({ "ok": false, "error": "Device not found" })))
 }
 
+#[derive(Deserialize)]
+struct SetDeviceAttributesReq {
+    attributes: AttributePayloadInput,
+    #[serde(default)]
+    summon: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AttributePayloadInput {
+    List(Vec<AttributePayloadItem>),
+    Map(HashMap<String, AttributePayloadItem>),
+}
+
+#[derive(Deserialize, Default)]
+struct AttributePayloadItem {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    notification: Option<i32>,
+    #[serde(default, alias = "notificationChange")]
+    notification_change: Option<bool>,
+    #[serde(default, alias = "accessList")]
+    access_list: Option<Vec<String>>,
+}
+
+async fn get_device_attributes(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if st.db.get_device(&id).ok().flatten().is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Device not found" })),
+        );
+    }
+    let settings = st.db.get_all_settings().unwrap_or_default();
+    let attributes = settings
+        .get(&format!("param_attributes::{}", id))
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let rpc_methods = settings
+        .get(&format!("rpc_methods::{}", id))
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .unwrap_or_else(|| serde_json::json!([]));
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "attributes": attributes,
+            "rpc_methods": rpc_methods
+        })),
+    )
+}
+
+async fn set_device_attributes(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(req): Json<SetDeviceAttributesReq>,
+) -> impl IntoResponse {
+    let Some(dev) = st.db.get_device(&id).ok().flatten() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Device not found" })),
+        );
+    };
+    let mut updates: Vec<serde_json::Value> = Vec::new();
+    let mut push_update = |name: String, item: AttributePayloadItem| {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        updates.push(serde_json::json!({
+            "name": name,
+            "notification": item.notification.unwrap_or(0),
+            "notification_change": item.notification_change.unwrap_or(false),
+            "access_list": item.access_list.unwrap_or_default()
+        }));
+    };
+    match req.attributes {
+        AttributePayloadInput::List(items) => {
+            for item in items {
+                let Some(name) = item.name.clone() else {
+                    continue;
+                };
+                push_update(name, item);
+            }
+        }
+        AttributePayloadInput::Map(map) => {
+            for (name, item) in map {
+                push_update(name, item);
+            }
+        }
+    }
+    if updates.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Minimal satu parameter attribute harus diisi"
+            })),
+        );
+    }
+    let tid = match st.db.enqueue_task(
+        &id,
+        "set_attributes",
+        &serde_json::json!({ "attributes": updates }),
+    ) {
+        Ok(tid) => tid,
+        Err(e) => {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+            );
+        }
+    };
+    let summon_msg = if req.summon.unwrap_or(true) {
+        cwmp::summon_device(
+            &dev.connection_request_url,
+            &dev.connection_request_user,
+            &dev.connection_request_pass,
+        )
+        .await
+        .unwrap_or_else(|e| format!("Queued ({})", e))
+    } else {
+        "Queued".to_string()
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "task_id": tid,
+            "summon": summon_msg
+        })),
+    )
+}
+
 async fn list_tasks(
     State(st): State<ApiState>,
     Query(q): Query<PaginationQuery>,
 ) -> impl IntoResponse {
     let db = st.db.clone();
-    match run_blocking(move || db.list_tasks_page(q.device_id.as_deref(), q.page, q.limit)).await {
-        Ok(page) => (StatusCode::OK, Json(serde_json::to_value(page).unwrap())),
+    let result = run_blocking(move || -> anyhow::Result<serde_json::Value> {
+        let page = db.list_tasks_page(
+            q.device_id.as_deref(),
+            q.status.as_deref(),
+            q.page,
+            q.limit,
+        )?;
+        let mut counts = db.task_status_counts()?;
+        let all_count: i64 = counts.values().sum();
+        counts.insert("all".to_string(), all_count);
+        let mut value = serde_json::to_value(page)?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("counts".to_string(), serde_json::to_value(counts)?);
+        }
+        Ok(value)
+    })
+    .await;
+    match result {
+        Ok(page) => (StatusCode::OK, Json(page)),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e })),
+        ),
+    }
+}
+
+async fn cancel_task_api(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let db = st.db.clone();
+    match run_blocking(move || db.cancel_task(&id)).await {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "status": "cancelled" })),
+        ),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Task tidak ditemukan atau sudah selesai"
+            })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn clear_pending_tasks_api(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if st.db.get_device(&id).ok().flatten().is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Device not found" })),
+        );
+    }
+    let db = st.db.clone();
+    let device_id = id.clone();
+    match run_blocking(move || db.cancel_pending_tasks(&device_id)).await {
+        Ok(cancelled) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "cancelled": cancelled })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
         ),
     }
 }
@@ -1460,7 +2127,11 @@ async fn list_faults(
     Query(q): Query<PaginationQuery>,
 ) -> impl IntoResponse {
     let db = st.db.clone();
-    match run_blocking(move || db.list_faults_page(q.page, q.limit)).await {
+    match run_blocking(move || {
+        db.list_faults_page(q.device_id.as_deref(), q.code.as_deref(), q.page, q.limit)
+    })
+    .await
+    {
         Ok(page) => (StatusCode::OK, Json(serde_json::to_value(page).unwrap())),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1811,36 +2482,41 @@ async fn add_wan_config(
     let tid = if create_new {
         if !wcd_exists {
             // Step 1: Create WANConnectionDevice.{WCD}, then auto-chain child WANIP/PPPConnection.{SLOT}, then SetParameterValues!
-            st.db
-                .enqueue_task(
-                    &id,
-                    "add_object",
-                    &serde_json::json!({
-                        "object_name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.",
-                        "next_add_child": slot_type,
-                        "next_set_params": updates
-                    }),
-                )
-                .unwrap_or_default()
+            match st.db.enqueue_task(
+                &id,
+                "add_object",
+                &serde_json::json!({
+                    "object_name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.",
+                    "next_add_child": slot_type,
+                    "next_set_params": updates
+                }),
+            ) {
+                Ok(t) => t,
+                Err(e) => return queue_full_response(e),
+            }
         } else {
             // WANConnectionDevice.{wcd} exists: create child slot, then auto-chain SetParameterValues!
             let obj_parent = format!("{}.{}.", wcd_base, slot_type);
-            st.db
-                .enqueue_task(
-                    &id,
-                    "add_object",
-                    &serde_json::json!({
-                        "object_name": obj_parent,
-                        "next_set_params": updates
-                    }),
-                )
-                .unwrap_or_default()
+            match st.db.enqueue_task(
+                &id,
+                "add_object",
+                &serde_json::json!({
+                    "object_name": obj_parent,
+                    "next_set_params": updates
+                }),
+            ) {
+                Ok(t) => t,
+                Err(e) => return queue_full_response(e),
+            }
         }
     } else {
-        let t = st
+        let t = match st
             .db
             .enqueue_task(&id, "set_params", &serde_json::json!({ "params": updates }))
-            .unwrap_or_default();
+        {
+            Ok(t) => t,
+            Err(e) => return queue_full_response(e),
+        };
         let _ = st.db.enqueue_task(
             &id,
             "get_params",
@@ -2011,7 +2687,7 @@ async fn add_port_mapping(
         }
     };
 
-    let tid = st
+    let tid = match st
         .db
         .enqueue_task(
             &id,
@@ -2022,7 +2698,10 @@ async fn add_port_mapping(
                 "refresh_path": refresh_path
             }),
         )
-        .unwrap_or_default();
+    {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
 
     let summon_msg = cwmp::summon_device(
         &dev.connection_request_url,
@@ -2082,10 +2761,13 @@ async fn update_port_mapping(
 
     let all_params = st.db.get_device_params_map(&id).unwrap_or_default();
     let updates = build_port_mapping_updates(&all_params, &object_path, &req);
-    let tid = st
+    let tid = match st
         .db
         .enqueue_task(&id, "set_params", &serde_json::json!({ "params": updates }))
-        .unwrap_or_default();
+    {
+        Ok(tid) => tid,
+        Err(e) => return queue_full_response(e),
+    };
 
     let summon_msg = cwmp::summon_device(
         &dev.connection_request_url,
@@ -2123,20 +2805,303 @@ fn extract_auth_cookie(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+async fn get_branding(State(st): State<ApiState>) -> impl IntoResponse {
+    let s = st.db.get_all_settings().unwrap_or_default();
+    Json(serde_json::json!({
+        "brand_name": s.get("brand_name").cloned().unwrap_or_else(|| "Rust-ACS".into()),
+        "brand_subtitle": s.get("brand_subtitle").cloned().unwrap_or_default(),
+        "timezone": s.get("timezone").cloned().unwrap_or_default(),
+    }))
+}
+
+fn current_actor(st: &ApiState, headers: &HeaderMap) -> Option<AuthSession> {
+    let s = st.db.get_all_settings().unwrap_or_default();
+    let enabled = s.get("auth_enabled").map(|v| v == "true").unwrap_or(false);
+    if !enabled {
+        return Some(AuthSession {
+            username: "admin".to_string(),
+            display_name: "Administrator".to_string(),
+            role: "admin".to_string(),
+        });
+    }
+    extract_auth_cookie(headers)
+        .and_then(|tok| st.auth_tokens.lock().unwrap().get(&tok).cloned())
+}
+
+fn revoke_user_sessions(st: &ApiState, username: &str) {
+    st.auth_tokens
+        .lock()
+        .unwrap()
+        .retain(|_, session| session.username != username);
+}
+
+fn validate_username(raw: &str) -> Result<String, String> {
+    let username = raw.trim();
+    if username.is_empty() || username.len() > 32 {
+        return Err("Username wajib diisi (maksimal 32 karakter)".to_string());
+    }
+    if !username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err("Username hanya boleh berisi huruf, angka, titik, '-' atau '_'".to_string());
+    }
+    Ok(username.to_string())
+}
+
+fn validate_role(raw: &str) -> Result<String, String> {
+    let role = raw.trim().to_lowercase();
+    if !matches!(role.as_str(), "admin" | "operator" | "viewer") {
+        return Err("Role tidak valid (admin, operator, viewer)".to_string());
+    }
+    Ok(role)
+}
+
+fn validate_password(raw: &str) -> Result<(), String> {
+    let password = raw.trim();
+    if password.len() < 4 {
+        return Err("Password minimal 4 karakter".to_string());
+    }
+    if password.len() > 128 {
+        return Err("Password maksimal 128 karakter".to_string());
+    }
+    Ok(())
+}
+
+fn normalize_display_name(raw: &str, fallback: &str) -> String {
+    let name = raw.trim();
+    if name.is_empty() {
+        fallback.to_string()
+    } else {
+        name.chars().take(64).collect()
+    }
+}
+
+async fn list_users(State(st): State<ApiState>) -> impl IntoResponse {
+    match st.db.list_users() {
+        Ok(users) => (StatusCode::OK, Json(serde_json::json!(users))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn create_user(
+    State(st): State<ApiState>,
+    Json(req): Json<CreateUserReq>,
+) -> impl IntoResponse {
+    let username = match validate_username(&req.username) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": e }))),
+    };
+    let role = match validate_role(&req.role) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": e }))),
+    };
+    if let Err(e) = validate_password(&req.password) {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": e })));
+    }
+    if st.db.get_user_auth(&username).ok().flatten().is_some() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "ok": false, "error": "Username sudah dipakai" })),
+        );
+    }
+    let display_name = normalize_display_name(&req.display_name, &username);
+    let enabled = req.enabled.unwrap_or(true);
+    match st
+        .db
+        .create_user(&username, &display_name, req.password.trim(), &role, enabled)
+    {
+        Ok(_) => (StatusCode::OK, Json(serde_json::json!({ "ok": true, "username": username }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn update_user(
+    State(st): State<ApiState>,
+    Path(username): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateUserReq>,
+) -> impl IntoResponse {
+    let username = username.trim().to_string();
+    let Some(existing) = st.db.get_user_auth(&username).ok().flatten() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Akun tidak ditemukan" })),
+        );
+    };
+    let role = match validate_role(&req.role) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": e }))),
+    };
+    let enabled = req.enabled.unwrap_or(existing.enabled);
+    let display_name = normalize_display_name(
+        req.display_name.as_deref().unwrap_or(&existing.display_name),
+        &username,
+    );
+    let new_password = req
+        .password
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| p.to_string());
+    if let Some(pass) = new_password.as_deref() {
+        if let Err(e) = validate_password(pass) {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "ok": false, "error": e })));
+        }
+    }
+
+    let actor = current_actor(&st, &headers);
+    let is_self = actor
+        .as_ref()
+        .map(|a| a.username == username)
+        .unwrap_or(false);
+    if is_self && (role != "admin" || !enabled) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Tidak dapat menonaktifkan atau menurunkan role akun sendiri"
+            })),
+        );
+    }
+    if existing.role == "admin" && existing.enabled && (role != "admin" || !enabled) {
+        let others = st
+            .db
+            .count_other_enabled_admins(&username)
+            .unwrap_or(0);
+        if others == 0 {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": "Minimal harus ada satu admin aktif"
+                })),
+            );
+        }
+    }
+
+    let role_changed = existing.role != role;
+    let enabled_changed = existing.enabled != enabled;
+    let password_changed = new_password.is_some();
+    let update = st
+        .db
+        .update_user(
+            &username,
+            &display_name,
+            new_password.as_deref(),
+            &role,
+            enabled,
+        )
+        .unwrap_or(false);
+    if !update {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Akun tidak ditemukan" })),
+        );
+    }
+    if role_changed || enabled_changed || password_changed {
+        revoke_user_sessions(&st, &username);
+    } else {
+        let mut tokens = st.auth_tokens.lock().unwrap();
+        for session in tokens.values_mut() {
+            if session.username == username {
+                session.display_name = display_name.clone();
+            }
+        }
+    }
+    (StatusCode::OK, Json(serde_json::json!({ "ok": true, "username": username })))
+}
+
+async fn delete_user(
+    State(st): State<ApiState>,
+    Path(username): Path<String>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let username = username.trim().to_string();
+    let actor = current_actor(&st, &headers);
+    if actor
+        .as_ref()
+        .map(|a| a.username == username)
+        .unwrap_or(false)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": "Tidak dapat menghapus akun sendiri" })),
+        );
+    }
+    let Some(existing) = st.db.get_user_auth(&username).ok().flatten() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Akun tidak ditemukan" })),
+        );
+    };
+    if existing.role == "admin" && existing.enabled {
+        let others = st
+            .db
+            .count_other_enabled_admins(&username)
+            .unwrap_or(0);
+        if others == 0 {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": "Minimal harus ada satu admin aktif"
+                })),
+            );
+        }
+    }
+    match st.db.delete_user(&username) {
+        Ok(true) => {
+            revoke_user_sessions(&st, &username);
+            (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
+        }
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Akun tidak ditemukan" })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        ),
+    }
+}
+
 async fn auth_me(State(st): State<ApiState>, headers: HeaderMap) -> impl IntoResponse {
     let s = st.db.get_all_settings().unwrap_or_default();
     let enabled = s.get("auth_enabled").map(|v| v == "true").unwrap_or(false);
     if !enabled {
-        return Json(serde_json::json!({ "authenticated": true, "auth_enabled": false, "user": "admin" }));
+        return Json(serde_json::json!({
+            "authenticated": true,
+            "auth_enabled": false,
+            "user": "admin",
+            "display_name": "Administrator",
+            "role": "admin"
+        }));
     }
-    let authed = extract_auth_cookie(&headers)
-        .map(|tok| st.auth_tokens.lock().unwrap().contains(&tok))
-        .unwrap_or(false);
-    Json(serde_json::json!({
-        "authenticated": authed,
-        "auth_enabled": true,
-        "user": if authed { s.get("admin_user").cloned().unwrap_or_else(|| "admin".into()) } else { String::new() }
-    }))
+    let session = extract_auth_cookie(&headers)
+        .and_then(|tok| st.auth_tokens.lock().unwrap().get(&tok).cloned());
+    match session {
+        Some(session) => Json(serde_json::json!({
+            "authenticated": true,
+            "auth_enabled": true,
+            "user": session.username,
+            "display_name": session.display_name,
+            "role": session.role
+        })),
+        None => Json(serde_json::json!({
+            "authenticated": false,
+            "auth_enabled": true,
+            "user": "",
+            "display_name": "",
+            "role": ""
+        })),
+    }
 }
 
 async fn auth_login(
@@ -2144,7 +3109,8 @@ async fn auth_login(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Json(req): Json<LoginReq>,
 ) -> impl IntoResponse {
-    let attempt_key = format!("{}|{}", peer.ip(), req.username.trim().to_lowercase());
+    let username = req.username.trim().to_string();
+    let attempt_key = format!("{}|{}", peer.ip(), username.to_lowercase());
     let now = Instant::now();
 
     {
@@ -2179,13 +3145,28 @@ async fn auth_login(
         }
     }
 
-    let s = st.db.get_all_settings().unwrap_or_default();
-    let u = s.get("admin_user").map(|v| v.as_str()).unwrap_or("admin");
-    let p = s.get("admin_pass").map(|v| v.as_str()).unwrap_or("admin123");
-    if req.username == u && req.password == p {
+    let user = st.db.get_user_auth(&username).ok().flatten();
+    let login_ok = user
+        .as_ref()
+        .map(|u| u.enabled && crate::util::verify_password(&req.password, &u.password))
+        .unwrap_or(false);
+    if login_ok {
+        let user = user.expect("verified user exists");
         st.login_limits.lock().unwrap().remove(&attempt_key);
         let tok = uuid::Uuid::new_v4().to_string();
-        st.auth_tokens.lock().unwrap().insert(tok.clone());
+        let display_name = if user.display_name.trim().is_empty() {
+            user.username.clone()
+        } else {
+            user.display_name.clone()
+        };
+        st.auth_tokens.lock().unwrap().insert(
+            tok.clone(),
+            AuthSession {
+                username: user.username,
+                display_name,
+                role: user.role,
+            },
+        );
         let mut h = HeaderMap::new();
         h.insert(
             header::SET_COOKIE,
@@ -2402,9 +3383,69 @@ async fn acs_delete_vparam(State(st): State<ApiState>, Path(id): Path<String>) -
 async fn acs_list_files(State(st): State<ApiState>) -> impl IntoResponse {
     Json(st.db.list_acs_files().unwrap_or_default())
 }
+async fn acs_upload_file(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    let file_id = id.trim().to_string();
+    if file_id.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": "Nama file wajib diisi" })),
+        );
+    }
+    let dir = cwmp::files::files_dir();
+    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        );
+    }
+    let path = cwmp::files::file_path(&file_id);
+    if let Err(e) = tokio::fs::write(&path, &body).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        );
+    }
+    let h = |keys: &[&str]| -> String {
+        for key in keys {
+            if let Some(v) = headers.get(*key).and_then(|v| v.to_str().ok()) {
+                let t = v.trim();
+                if !t.is_empty() {
+                    return t.to_string();
+                }
+            }
+        }
+        String::new()
+    };
+    let file_type = {
+        let ft = h(&["x-file-type", "filetype", "fileType"]);
+        if ft.is_empty() { "1 Firmware Upgrade Image".to_string() } else { ft }
+    };
+    let rec = crate::db::AcsFileRecord {
+        id: file_id.clone(),
+        file_type,
+        oui: h(&["x-oui", "oui"]),
+        product_class: h(&["x-product-class", "productclass", "productClass"]),
+        version: h(&["x-version", "version"]),
+        size: body.len() as i64,
+    };
+    if let Err(e) = st.db.upsert_acs_file(&rec) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        );
+    }
+    (
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "ok": true, "file": rec })),
+    )
+}
 async fn acs_delete_file(State(st): State<ApiState>, Path(id): Path<String>) -> impl IntoResponse {
-    let safe = id.replace(['/', '\\', '.'], "_");
-    let _ = std::fs::remove_file(format!("acs_files/{}", safe));
+    let _ = tokio::fs::remove_file(cwmp::files::file_path(&id)).await;
     let _ = st.db.delete_acs_file(&id);
     Json(serde_json::json!({ "ok": true }))
 }

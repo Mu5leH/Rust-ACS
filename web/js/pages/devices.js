@@ -3,12 +3,14 @@ import { icon } from '../core/icons.js';
 import { t } from '../core/i18n.js';
 import { renderPagination } from '../core/pagination.js';
 import { state } from '../core/state.js';
-import { esc, onlineTag, rxMeter } from '../core/utils.js';
+import { activityInfo, esc, relativeTime, rxMeter } from '../core/utils.js';
 
 const FILTERS = [
   ['all', t('Semua')],
-  ['online', t('Online')],
+  ['active', t('Aktif')],
+  ['stale', t('Stale')],
   ['offline', t('Offline')],
+  ['pending', t('Pending task')],
   ['crit', t('Redaman kritis')],
   ['zte', 'ZTE'],
   ['ciot', 'CIOT'],
@@ -31,8 +33,8 @@ function buildQuery() {
   params.set('page', String(state.devPage));
   params.set('limit', String(state.devLimit));
   if (state.devSearch.trim()) params.set('q', state.devSearch.trim());
-  if (['online', 'offline', 'crit'].includes(state.devFilter)) {
-    params.set('status', state.devFilter);
+  if (['online', 'active', 'stale', 'offline', 'pending', 'crit'].includes(state.devFilter)) {
+    params.set('status', state.devFilter === 'online' ? 'active' : state.devFilter);
   } else if (state.devFilter !== 'all') {
     params.set('vendor', state.devFilter);
   }
@@ -46,6 +48,21 @@ function tagsHtml(device) {
   return `<div class="device-cell-tags">${tags.map((tag) => `<span class="tag tag-info">${esc(tag)}</span>`).join('')}</div>`;
 }
 
+function statusHtml(device) {
+  const activity = activityInfo(device.last_inform, device.periodic_inform_interval);
+  const pending = Number(device.pending_tasks || 0);
+  const lastRequest = device.last_cwmp_request
+    ? `<span class="device-status-note">CWMP ${esc(relativeTime(device.last_cwmp_request))}</span>`
+    : '';
+  return `
+    <div class="device-status-cell">
+      <span class="tag ${activity.className}">${esc(activity.label)}</span>
+      <span class="device-status-note">${esc(activity.detail)}</span>
+      ${pending > 0 ? `<span class="tag tag-info">${esc(t('{count} task', { count: pending }))}</span>` : ''}
+      ${lastRequest}
+    </div>`;
+}
+
 function renderCards(devices, thresholds) {
   return `
     <div class="device-grid">
@@ -57,7 +74,7 @@ function renderCards(devices, thresholds) {
                 <span class="device-card-model">${esc(device.model_name || device.product_class)}</span>
                 <span class="device-card-serial">${esc(device.manufacturer)} · ${esc(device.serial_number)}</span>
               </div>
-              ${onlineTag(device.last_inform)}
+              ${statusHtml(device)}
             </div>
 
             <div class="device-card-signal">
@@ -154,7 +171,7 @@ function renderTable(devices, thresholds) {
                   </div>
                 </div>
               </td>
-              <td data-label="${t('Status')}">${onlineTag(device.last_inform)}</td>
+              <td data-label="${t('Status')}">${statusHtml(device)}</td>
               <td data-label="${t('PPPoE')}">
                 <div class="device-cell">
                   <strong>${esc(device.pppoe_username || '-')}</strong>
@@ -278,6 +295,16 @@ export async function renderDevices(view) {
                 ${icon('grid', 'icon-sm')} ${t('Kartu')}
               </button>
             </div>
+
+            <button
+              type="button"
+              id="bulkSummonDevBtn"
+              class="btn btn-ghost btn-sm"
+              data-action="bulk-summon-devices"
+              ${state.selectedDeviceIds.size > 0 ? '' : 'hidden'}>
+              ${icon('zap', 'icon-sm')}
+              ${t('Summon terpilih')} (<span id="bulkSummonDevCnt">${state.selectedDeviceIds.size}</span>)
+            </button>
 
             <button
               type="button"

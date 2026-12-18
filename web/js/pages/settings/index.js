@@ -1,18 +1,22 @@
 import { api } from '../../core/api.js';
 import { icon } from '../../core/icons.js';
 import { t } from '../../core/i18n.js';
+import { state } from '../../core/state.js';
 import { renderAutoRefreshSection } from './sections/auto-refresh.js';
 import { renderOpticalThresholdsSection } from './sections/optical-thresholds.js';
+import { renderTimezoneSection } from './sections/timezone.js';
 import { renderBrandingSection } from './sections/branding.js';
 import { renderSecurityAuthSection } from './sections/security-auth.js';
 import { renderBulkAcsSection } from './sections/bulk-acs.js';
 import { renderBulkAccountSection } from './sections/bulk-account.js';
+import { renderUsersSection } from './sections/users.js';
 import { renderVendorProfilesSection } from './sections/vendor-profiles.js';
 
 const SETTINGS_TABS = [
-  ['umum', 'refresh', t('Operasional'), t('Refresh, interval & redaman')],
+  ['umum', 'refresh', t('Operasional'), t('Refresh, interval, redaman & zona waktu')],
   ['identitas', 'edit', t('Identitas'), t('Brand, logo & login admin')],
   ['keamanan', 'key', t('Keamanan'), t('Autentikasi NBI & CWMP')],
+  ['akun', 'users', t('Akun & Role'), t('Multi akun & hak akses')],
   ['massal', 'zap', t('Massal'), t('URL ACS & akun ONT')],
   ['vendor', 'list', t('Vendor'), t('Profil perangkat')],
 ];
@@ -38,10 +42,12 @@ function renderTabPanel(id, activeTab, content) {
 }
 
 export async function renderSettings(view) {
-  const [settings, profiles] = await Promise.all([
+  const [settings, profiles, users] = await Promise.all([
     api('/api/settings'),
     api('/api/profiles'),
+    api('/api/users'),
   ]);
+  state.settingsUsers = Array.isArray(users) ? users : [];
 
   const activeTab = activeTabFromSession();
   const autoRefreshOn = settings.auto_refresh_enabled !== 'false';
@@ -89,9 +95,11 @@ export async function renderSettings(view) {
           ${renderTabPanel('umum', activeTab, `
             ${renderAutoRefreshSection(settings)}
             ${renderOpticalThresholdsSection(settings)}
+            ${renderTimezoneSection(settings)}
           `)}
           ${renderTabPanel('identitas', activeTab, renderBrandingSection(settings))}
           ${renderTabPanel('keamanan', activeTab, renderSecurityAuthSection(settings))}
+          ${renderTabPanel('akun', activeTab, renderUsersSection(state.settingsUsers, state.auth?.user || ''))}
           ${renderTabPanel('massal', activeTab, `
             ${renderBulkAcsSection(settings, profiles)}
             ${renderBulkAccountSection(settings, profiles)}
