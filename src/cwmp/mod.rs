@@ -1856,7 +1856,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::GetParameterNamesResponse { params, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     let metadata: Vec<(String, bool)> = params
                         .iter()
                         .map(|p| (p.name.clone(), p.writable))
@@ -1879,7 +1880,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::GetParameterAttributesResponse { params, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     save_parameter_attributes(&state.db, &sess.device_id, &params);
                     if let Some(tid) = sess.active_task_id {
                         let result = format!(
@@ -1896,7 +1898,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::SetParameterAttributesResponse { status, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if let Some(tid) = sess.active_task_id {
                         if status == 0 {
                             if let Some(arr) = sess
@@ -1962,7 +1965,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::GetRPCMethodsResponse { methods, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     save_rpc_methods(&state.db, &sess.device_id, &methods);
                     if let Some(tid) = sess.active_task_id {
                         let _ = state.db.finish_task(
@@ -1979,7 +1983,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::ScheduleInformResponse { .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if let Some(tid) = sess.active_task_id {
                         let delay = sess
                             .active_task_payload
@@ -2059,7 +2064,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::SetParameterValuesResponse { status, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if status != 0 {
                         if let Some(tid) = sess.active_task_id {
                             let result = format!("SetParameterValues gagal (status={})", status);
@@ -2205,7 +2211,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::DeleteObjectResponse { status, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if let Some(tid) = sess.active_task_id {
                         if status == 0 {
                             let _ = state.db.finish_task(&tid, "done", &format!("Object deleted (status={})", status));
@@ -2257,7 +2264,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::DownloadResponse { status, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if let Some(tid) = sess.active_task_id {
                         if status == 0 {
                             let cmd = sess
@@ -2298,7 +2306,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::ScheduleDownloadResponse { .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if let Some(tid) = sess.active_task_id {
                         let pl = sess.active_task_payload.as_ref();
                         let cmd = pl.and_then(|p| p["command_key"].as_str()).unwrap_or("");
@@ -2328,7 +2337,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::CancelTransferResponse { status, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if let Some(tid) = sess.active_task_id {
                         if status == 0 {
                             let _ = state.db.finish_task(
@@ -2379,7 +2389,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::AddObjectResponse { instance_number, status, .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     let succeeded = status == 0 && instance_number > 0;
                     if let Some(tid) = sess.active_task_id {
                         if succeeded {
@@ -2486,7 +2497,8 @@ pub async fn cwmp_handler(
 
         xml::CwmpMessage::RebootResponse { .. } | xml::CwmpMessage::FactoryResetResponse { .. } => {
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     if let Some(tid) = sess.active_task_id {
                         let _ = state.db.finish_task(&tid, "done", "Command accepted by CPE");
                     }
@@ -2501,7 +2513,8 @@ pub async fn cwmp_handler(
                 a.set_outcome(format!("fault {}: {}", code.trim(), message.trim()));
             }
             if let Some(sid) = existing_sid {
-                if let Some(sess) = state.sessions.lock().unwrap().get(&sid).cloned() {
+                let sess_opt = state.sessions.lock().unwrap().get(&sid).cloned();
+                if let Some(sess) = sess_opt {
                     let is_optional_get_9005 = code.trim() == "9005"
                         && sess.active_task_type.as_deref() == Some("get_params");
                     if is_optional_get_9005 {
