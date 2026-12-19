@@ -38,6 +38,7 @@
   - [Update setelah `git pull`](#update-setelah-git-pull)
 - [Manajemen Service & Backup](#manajemen-service-backup)
   - [Service gagal start](#service-gagal-start)
+- [Pemecahan Masalah (Fault & CWMP)](#pemecahan-masalah)
 - [Contoh Akses NBI API](#contoh-nbi-api)
 - [Keamanan](#keamanan)
 - [URL Halaman Admin](#url-halaman-admin)
@@ -378,6 +379,145 @@ sudo systemctl stop rust-acs
 sudo env DB_PATH=/opt/rust-acs/rust-acs.db /opt/rust-acs/rust-acs --maintenance
 sudo env DB_PATH=/opt/rust-acs/rust-acs.db /opt/rust-acs/rust-acs --vacuum
 sudo systemctl start rust-acs
+```
+
+---
+
+<a id="pemecahan-masalah"></a>
+## 🩺 Pemecahan Masalah (Fault & CWMP)
+
+Bagian ini merangkum cara membaca fault TR-069 yang dikirim perangkat, arti tiap kode fault, dan langkah diagnosa yang paling sering dibutuhkan.
+
+### Anatomi fault CWMP
+
+Fault **berasal dari CPE/perangkat** (atau server lawan), bukan dari ACS. ACS ini sendiri hanya mengirim fault untuk dua kasus: RPC tidak dikenal (`9000`) dan XML request rusak (`9003`). Contoh fault dari perangkat:
+
+```xml
+<SOAP-ENV:Body>
+  <SOAP-ENV:Fault>
+    <faultcode>Client</faultcode>
+    <faultstring>CWMP Fault</faultstring>
+    <detail>
+      <cwmp:Fault>
+        <FaultCode>9003</FaultCode>
+        <FaultString>Invalid arguments</FaultString>
+      </cwmp:Fault>
+    </detail>
+  </SOAP-ENV:Fault>
+</SOAP-ENV:Body>
+```
+
+| Bagian | Arti |
+| :--- | :--- |
+| `faultcode` + `faultstring` | Wrapper SOAP standar. Umumnya selalu `Client` / `CWMP Fault`, **bukan** penyebab sebenarnya. |
+| `detail/cwmp:Fault/FaultCode` | **Kode fault CWMP yang sebenarnya** (lihat tabel di bawah). |
+| `detail/cwmp:Fault/FaultString` | Deskripsi singkat dari perangkat. |
+| `cwmp:ID` di Header | ID request ACS yang sedang dijawab. Di Rust-ACS formatnya `task-<8 karakter awal UUID task>`, contoh `task-a27c3417` → task dengan ID berawalan `a27c3417`. |
+| `SetParameterValuesFault` (opsional) | Detail per-parameter: `ParameterName`, `FaultCode`, `FaultString`. Kalau ada, ini penentu utama parameter mana yang ditolak. |
+
+> Jika `FaultCode` hanya `9003` tanpa `SetParameterValuesFault`, perangkat tidak memberi tahu parameter mana yang salah — cocokkan manual dengan task yang aktif saat fault terjadi.
+
+### Tabel kode fault CPE (TR-069)
+
+| Kode | Arti (TR-069) | Sumber | Penyebab / tindakan umum |
+| :---: | :--- | :---: | :--- |
+| `9000` | Method not supported | Server | RPC tidak didukung perangkat. Cek daftar `GetRPCMethods` perangkat. |
+| `9001` | Request denied | Server | Perangkat menolak tanpa alasan; sering karena sedang sibuk, update firmware, atau kebijakan vendor. Coba ulang nanti. |
+| `9002` | Internal error | Server | Error internal CPE. ACS me-retry task otomatis dengan backoff. |
+| `9003` | Invalid arguments | Client | Argumen RPC tidak valid — lihat bagian khusus di bawah. |
+| `9004` | Resources exceeded | Server | Sumber daya CPE habis (mis. antrean download penuh). ACS me-retry otomatis. |
+| `9005` | Invalid parameter name | Client | Parameter/subtree tidak dikenal model ONT. ACS auto-learn lalu melewatinya pada request berikutnya. |
+| `9006` | Invalid parameter type | Client | Tipe data salah (mis. string dikirim untuk `unsignedInt`). |
+| `9007` | Invalid parameter value | Client | Nilai di luar range/enum atau format salah (mis. boolean `true/false` padahal perangkat minta `1/0`). |
+| `9008` | Attempt to set non-writable parameter | Client | Parameter read-only. Cek badge Writable/Read-only di tab Attributes. |
+| `9009` | Notification request rejected | Server | `SetParameterAttributes` ditolak perangkat. |
+| `9010` | Download failure | Server | Download firmware gagal (URL, file, ruang penyimpanan, waktu). |
+| `9011` | Upload failure | Server | Upload gagal. |
+| `9012` | File transfer server authentication failure | Server | Kredensial file server salah. |
+| `9013` | Unsupported protocol for file transfer | Server | Skema URL (`ftp://`, `http://`) tidak didukung CPE. |
+| `9014` | Download failure: unable to join multicast group | Server | Download multicast gagal. |
+| `9015` | Download failure: unable to contact file server | Server | CPE tidak bisa menghubungi file server (NAT/firewall/DNS). |
+| `9016` | Download failure: unable to access file | Server | File tidak ada / 403 / 404. |
+| `9017` | Download failure: unable to complete download | Server | Download tidak selesai. |
+| `9018` | File corrupted or unusable | Server | File firmware rusak / checksum tidak cocok. |
+| `9019` | File authentication failure | Server | Signature/autentikasi file gagal. |
+| `9020` | Download not completed within time window | Client | Melewati jendela waktu `ScheduleDownload`. |
+| `9021` | Cancellation not permitted in current transfer state | Client | `CancelTransfer` tidak diizinkan pada state transfer saat ini. |
+| `9022`–`9032` | Deployment Unit (TR-157) | Server | Error install/update/uninstall Deployment Unit. |
+| `9800`–`9899` | Vendor-defined | — | Kode khusus vendor; rujuk dokumentasi vendor ONT. |
+
+### Fault `9003` — "Invalid arguments"
+
+`9003` berarti request valid secara XML, tetapi **argumen RPC**-nya tidak bisa diterima perangkat. Ini generik dan bisa muncul dari RPC apa pun.
+
+Penyebab tersering:
+- **SetParameterValues**: nilai tidak cocok tipe/range/enum, format boolean salah (`true/false` vs `1/0`), value kosong untuk tipe non-string, `ParameterKey` hilang/salah, parameter duplikat, atau terlalu banyak parameter dalam satu request.
+- **AddObject / DeleteObject**: `ParameterKey` hilang/salah, object tidak creatable/deletable.
+- **GetParameterValues / GetParameterNames**: path parsial atau wildcard tidak didukung.
+- **Download / Upload**: `FileType` tidak dikenal, URL tidak valid, ada komponen `userinfo` di URL (spesifikasi mewajibkan `9003`), atau `FileSize` melebihi ruang.
+- **Struktur pesan**: namespace `cwmp` salah versi, `SOAPAction` tidak cocok, `cwmp:ID` tidak di-echo, elemen wajib hilang.
+
+Langkah diagnosa:
+1. Buka halaman **Perangkat → Detail** device tersebut, lihat tab **Tasks** dan **Riwayat CWMP** — task yang menerima fault akan berstatus `failed` dengan `last_error` berisi `kode: pesan` (dan nama parameter bila perangkat mengirim `SetParameterValuesFault`).
+2. Cocokkan `cwmp:ID` (`task-xxxxxxxx`) dengan task ber-ID sama untuk melihat payload/argumen yang dikirim.
+3. Bandingkan argumen dengan data model perangkat (tipe, range, enum, writable).
+4. Uji kirim **satu parameter per request** untuk mengisolasi parameter yang bermasalah.
+
+### Di mana melihat fault
+
+- **Web UI** `/faults` — filter kode fault & Device ID, kolom pesan/parameter, tombol bersihkan riwayat.
+- **NBI** `GET :7557/faults` (array JSON) dan `DELETE :7557/faults/{id}`.
+- **API admin** `GET /api/faults?device_id=&code=&page=&limit=` dan `DELETE /api/faults`.
+- **SQLite** langsung:
+
+```bash
+sqlite3 /opt/rust-acs/rust-acs.db \
+  "SELECT created_at, device_id, code, message FROM faults ORDER BY created_at DESC LIMIT 20;"
+```
+
+Body fault mentah dari perangkat disimpan di kolom `detail`, jadi detail per-parameter masih bisa diperiksa.
+
+### Penanganan otomatis bawaan
+
+- **Auto-learn `9005`**: nama parameter/subtree yang ditolak `9005` disimpan per device lalu dilewati pada request berikutnya. Jika `9005` datang tanpa nama parameter, task `set_params` dipecah otomatis menjadi task per parameter (isolasi). Daftar tersimpan di settings `unsupported_set_params::<device>` / `unsupported_subtrees::<device>`.
+- **Fault transien `9002`/`9004`**: task di-retry otomatis dengan backoff.
+- **`9005` pada `get_params` opsional**: dianggap *skipped* (bukan gagal) dengan fallback subtree WLAN.
+- **Dedupe fault**: fault identik (device + channel + kode + pesan) dalam `FAULT_DEDUPE_WINDOW_SECS` (default 300 dtk) tidak dicatat ganda.
+- **Retensi**: `FAULT_RETENTION_DAYS` (default 30 hari) dan `FAULT_RETENTION_MAX_ROWS` (default 5000 baris).
+- **Audit 50 request CWMP terakhir** per device tersedia di field `cwmp_requests` pada detail perangkat.
+
+### Masalah umum lainnya
+
+| Gejala | Kemungkinan penyebab | Tindakan |
+| :--- | :--- | :--- |
+| Perangkat **Offline / Stale** | ACS URL salah, NAT/firewall, Periodic Inform | Pastikan ACS URL ONT `http://<IP-SERVER>:7547/`, port terbuka, `PeriodicInformInterval` wajar |
+| **Summon gagal** (`401`/`403`) | Kredensial Connection Request beda | Samakan user/pass Connection Request di **Pengaturan** dan di ONT; ACS auto-sync saat Inform jika Auto-sync aktif |
+| **Summon timeout** | Port Connection Request tidak bisa dijangkau dari ACS (NAT/CGNAT) | Cek IP WAN ONT & NAT port forwarding; `CWMP_SUMMON_TIMEOUT_SECS` |
+| Task **stuck `waiting_transfer`** | `TransferComplete` tidak datang, URL firmware tidak bisa diakses CPE | Cek `ACS_PUBLIC_URL`, token/expiry, firewall; task gagal setelah `CWMP_TRANSFER_TIMEOUT_SECS` |
+| Task **`429`** | Pending task per device penuh | Naikkan `CWMP_MAX_PENDING_TASKS_PER_DEVICE` atau bersihkan antrean lewat `POST /api/devices/{id}/tasks/clear` |
+| **Rate limit** | Terlalu banyak request per device/menit | Atur `CWMP_RATE_LIMIT_PER_MIN` atau setting `cwmp_rate_limit_per_device_per_min` |
+| **`9008`** | Set parameter read-only | Cek badge Writable/Read-only di tab Attributes; jangan kirim parameter tersebut |
+| **`9001`** | Perangkat sibuk/lock | Ulangi nanti, cek status update/firmware perangkat |
+| **`9009`** | `SetParameterAttributes` tidak didukung | Lewati notifikasi/attributes untuk model tersebut |
+| **`9010`/`9015`/`9016`** | File firmware tidak bisa diakses CPE | Pastikan URL bisa dijangkau dari jaringan ONT, file ada, token belum kedaluwarsa |
+
+### Perintah diagnosa cepat
+
+```bash
+# Fault terbaru di log service
+sudo journalctl -u rust-acs --no-pager | grep -iE "fault|9003|9005" | tail -20
+
+# 20 fault terakhir langsung dari database
+sqlite3 /opt/rust-acs/rust-acs.db \
+  "SELECT created_at, device_id, code, message FROM faults ORDER BY created_at DESC LIMIT 20;"
+
+# Aktifkan log debug (verbose) via systemd drop-in
+sudo systemctl edit rust-acs
+# isi:
+# [Service]
+# Environment=RUST_LOG=rust_acs=debug
+sudo systemctl restart rust-acs
+sudo journalctl -u rust-acs -f
 ```
 
 ---

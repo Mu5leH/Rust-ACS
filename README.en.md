@@ -38,6 +38,7 @@
   - [Updating after `git pull`](#update-setelah-git-pull)
 - [Service Management & Backup](#manajemen-service-backup)
   - [Service Fails to Start](#service-gagal-start)
+- [Troubleshooting (Faults & CWMP)](#pemecahan-masalah)
 - [NBI API Access Examples](#contoh-nbi-api)
 - [Security](#keamanan)
 - [Admin Page URLs](#url-halaman-admin)
@@ -378,6 +379,145 @@ sudo systemctl stop rust-acs
 sudo env DB_PATH=/opt/rust-acs/rust-acs.db /opt/rust-acs/rust-acs --maintenance
 sudo env DB_PATH=/opt/rust-acs/rust-acs.db /opt/rust-acs/rust-acs --vacuum
 sudo systemctl start rust-acs
+```
+
+---
+
+<a id="pemecahan-masalah"></a>
+## 🩺 Troubleshooting (Faults & CWMP)
+
+This section covers how to read the TR-069 faults returned by devices, what each fault code means, and the most common diagnostic steps.
+
+### Anatomy of a CWMP fault
+
+Faults **come from the CPE/device** (or a peer server), not from the ACS. This ACS itself only sends faults in two cases: an unknown RPC (`9000`) and malformed request XML (`9003`). Example of a device-originated fault:
+
+```xml
+<SOAP-ENV:Body>
+  <SOAP-ENV:Fault>
+    <faultcode>Client</faultcode>
+    <faultstring>CWMP Fault</faultstring>
+    <detail>
+      <cwmp:Fault>
+        <FaultCode>9003</FaultCode>
+        <FaultString>Invalid arguments</FaultString>
+      </cwmp:Fault>
+    </detail>
+  </SOAP-ENV:Fault>
+</SOAP-ENV:Body>
+```
+
+| Part | Meaning |
+| :--- | :--- |
+| `faultcode` + `faultstring` | Standard SOAP wrapper. Usually always `Client` / `CWMP Fault`, **not** the actual cause. |
+| `detail/cwmp:Fault/FaultCode` | **The actual CWMP fault code** (see the table below). |
+| `detail/cwmp:Fault/FaultString` | Short description from the device. |
+| `cwmp:ID` in the Header | The ACS request ID being answered. In Rust-ACS it is `task-<first 8 chars of the task UUID>`, e.g. `task-a27c3417` → the task whose ID starts with `a27c3417`. |
+| `SetParameterValuesFault` (optional) | Per-parameter detail: `ParameterName`, `FaultCode`, `FaultString`. When present, this is the primary clue for which parameter was rejected. |
+
+> If `FaultCode` is only `9003` with no `SetParameterValuesFault`, the device did not say which parameter is wrong — correlate manually with the task that was active when the fault occurred.
+
+### CPE fault code table (TR-069)
+
+| Code | Meaning (TR-069) | Source | Typical cause / action |
+| :---: | :--- | :---: | :--- |
+| `9000` | Method not supported | Server | RPC not supported by the device. Check the device's `GetRPCMethods` list. |
+| `9001` | Request denied | Server | Device refused without a reason; often busy, updating firmware, or vendor policy. Retry later. |
+| `9002` | Internal error | Server | CPE internal error. ACS automatically retries the task with backoff. |
+| `9003` | Invalid arguments | Client | Invalid RPC arguments — see the dedicated section below. |
+| `9004` | Resources exceeded | Server | CPE resources exhausted (e.g. download queue full). ACS retries automatically. |
+| `9005` | Invalid parameter name | Client | Parameter/subtree unknown to the ONT data model. ACS auto-learns and skips it on the next request. |
+| `9006` | Invalid parameter type | Client | Wrong data type (e.g. a string sent for `unsignedInt`). |
+| `9007` | Invalid parameter value | Client | Value outside range/enum or wrong format (e.g. `true/false` when the device expects `1/0`). |
+| `9008` | Attempt to set non-writable parameter | Client | Read-only parameter. Check the Writable/Read-only badge on the Attributes tab. |
+| `9009` | Notification request rejected | Server | `SetParameterAttributes` rejected by the device. |
+| `9010` | Download failure | Server | Firmware download failed (URL, file, storage space, time window). |
+| `9011` | Upload failure | Server | Upload failed. |
+| `9012` | File transfer server authentication failure | Server | Wrong file server credentials. |
+| `9013` | Unsupported protocol for file transfer | Server | URL scheme (`ftp://`, `http://`) not supported by the CPE. |
+| `9014` | Download failure: unable to join multicast group | Server | Multicast download failed. |
+| `9015` | Download failure: unable to contact file server | Server | CPE cannot reach the file server (NAT/firewall/DNS). |
+| `9016` | Download failure: unable to access file | Server | File missing / 403 / 404. |
+| `9017` | Download failure: unable to complete download | Server | Download did not finish. |
+| `9018` | File corrupted or unusable | Server | Corrupted firmware file / checksum mismatch. |
+| `9019` | File authentication failure | Server | File signature/authentication failed. |
+| `9020` | Download not completed within time window | Client | Missed the `ScheduleDownload` time window. |
+| `9021` | Cancellation not permitted in current transfer state | Client | `CancelTransfer` not allowed in the current transfer state. |
+| `9022`–`9032` | Deployment Unit (TR-157) | Server | Install/update/uninstall Deployment Unit errors. |
+| `9800`–`9899` | Vendor-defined | — | Vendor-specific codes; consult the ONT vendor documentation. |
+
+### Fault `9003` — "Invalid arguments"
+
+`9003` means the request was valid XML, but the **RPC arguments** could not be accepted by the device. It is generic and can come from any RPC.
+
+Most common causes:
+- **SetParameterValues**: value does not match the type/range/enum, wrong boolean format (`true/false` vs `1/0`), empty value for a non-string type, missing/wrong `ParameterKey`, duplicate parameters, or too many parameters in a single request.
+- **AddObject / DeleteObject**: missing/wrong `ParameterKey`, object not creatable/deletable.
+- **GetParameterValues / GetParameterNames**: partial paths or wildcards not supported.
+- **Download / Upload**: unknown `FileType`, invalid URL, a `userinfo` component in the URL (the spec mandates `9003`), or `FileSize` exceeding available space.
+- **Message structure**: wrong `cwmp` namespace version, mismatched `SOAPAction`, `cwmp:ID` not echoed, missing mandatory elements.
+
+Diagnostic steps:
+1. Open **Devices → Detail** for that device and check the **Tasks** and **CWMP History** tabs — the task that received the fault is marked `failed` with `last_error` containing `code: message` (plus parameter names when the device sends `SetParameterValuesFault`).
+2. Match the `cwmp:ID` (`task-xxxxxxxx`) with the task of the same ID to see the payload/arguments that were sent.
+3. Compare the arguments against the device data model (type, range, enum, writable).
+4. Try sending **one parameter per request** to isolate the problematic parameter.
+
+### Where to see faults
+
+- **Web UI** `/faults` — filter by fault code & Device ID, message/parameter column, clear-history button.
+- **NBI** `GET :7557/faults` (JSON array) and `DELETE :7557/faults/{id}`.
+- **Admin API** `GET /api/faults?device_id=&code=&page=&limit=` and `DELETE /api/faults`.
+- **SQLite** directly:
+
+```bash
+sqlite3 /opt/rust-acs/rust-acs.db \
+  "SELECT created_at, device_id, code, message FROM faults ORDER BY created_at DESC LIMIT 20;"
+```
+
+The raw fault body from the device is stored in the `detail` column, so per-parameter details remain available for inspection.
+
+### Built-in automatic handling
+
+- **`9005` auto-learn**: parameter/subtree names rejected with `9005` are stored per device and skipped on subsequent requests. If a `9005` arrives without a parameter name, the `set_params` task is automatically split into per-parameter tasks (isolation). The lists are stored in settings `unsupported_set_params::<device>` / `unsupported_subtrees::<device>`.
+- **Transient faults `9002`/`9004`**: the task is retried automatically with backoff.
+- **`9005` on optional `get_params`**: treated as *skipped* (not failed), with a WLAN subtree fallback.
+- **Fault dedupe**: identical faults (device + channel + code + message) within `FAULT_DEDUPE_WINDOW_SECS` (default 300 s) are not recorded twice.
+- **Retention**: `FAULT_RETENTION_DAYS` (default 30 days) and `FAULT_RETENTION_MAX_ROWS` (default 5000 rows).
+- **Last 50 CWMP requests** per device are available in the `cwmp_requests` field on the device detail.
+
+### Other common issues
+
+| Symptom | Likely cause | Action |
+| :--- | :--- | :--- |
+| Device **Offline / Stale** | Wrong ACS URL, NAT/firewall, Periodic Inform | Ensure the ONT ACS URL is `http://<SERVER-IP>:7547/`, the port is open, and `PeriodicInformInterval` is reasonable |
+| **Summon fails** (`401`/`403`) | Connection Request credentials mismatch | Align Connection Request user/pass in **Settings** and on the ONT; the ACS auto-syncs on Inform when Auto-sync is enabled |
+| **Summon timeout** | Connection Request port unreachable from the ACS (NAT/CGNAT) | Check the ONT WAN IP & NAT port forwarding; `CWMP_SUMMON_TIMEOUT_SECS` |
+| Task **stuck in `waiting_transfer`** | `TransferComplete` never arrives, firmware URL unreachable by the CPE | Check `ACS_PUBLIC_URL`, token/expiry, firewall; the task fails after `CWMP_TRANSFER_TIMEOUT_SECS` |
+| Task **`429`** | Per-device pending task limit reached | Raise `CWMP_MAX_PENDING_TASKS_PER_DEVICE` or clear the queue via `POST /api/devices/{id}/tasks/clear` |
+| **Rate limit** | Too many requests per device/minute | Adjust `CWMP_RATE_LIMIT_PER_MIN` or the `cwmp_rate_limit_per_device_per_min` setting |
+| **`9008`** | Setting a read-only parameter | Check the Writable/Read-only badge on the Attributes tab; stop sending that parameter |
+| **`9001`** | Device busy/locked | Retry later; check the device update/firmware state |
+| **`9009`** | `SetParameterAttributes` unsupported | Skip notifications/attributes for that model |
+| **`9010`/`9015`/`9016`** | Firmware file unreachable by the CPE | Make sure the URL is reachable from the ONT network, the file exists, and the token has not expired |
+
+### Quick diagnostic commands
+
+```bash
+# Latest faults in the service log
+sudo journalctl -u rust-acs --no-pager | grep -iE "fault|9003|9005" | tail -20
+
+# Last 20 faults directly from the database
+sqlite3 /opt/rust-acs/rust-acs.db \
+  "SELECT created_at, device_id, code, message FROM faults ORDER BY created_at DESC LIMIT 20;"
+
+# Enable verbose debug logging via a systemd drop-in
+sudo systemctl edit rust-acs
+# contents:
+# [Service]
+# Environment=RUST_LOG=rust_acs=debug
+sudo systemctl restart rust-acs
+sudo journalctl -u rust-acs -f
 ```
 
 ---
