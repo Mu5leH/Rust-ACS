@@ -4,11 +4,12 @@ import { t } from '../core/i18n.js';
 import { AUTO_POLL_OPTIONS, state } from '../core/state.js';
 import { esc, formatUptime, rxMeter } from '../core/utils.js';
 
-export async function renderDashboard(view) {
+export async function renderDashboard(view, context = {}) {
   const [stats, health] = await Promise.all([
     api('/api/stats'),
     api('/api/health'),
   ]);
+  if (context.isCurrent && !context.isCurrent()) return;
   const healthTasks = health.tasks || {};
   const healthDevices = health.devices || {};
 

@@ -89,23 +89,18 @@ function applyRoleUi() {
   }
 }
 
-let focusSnapshot = null;
-
 function captureFocusState() {
   const element = document.activeElement;
-  if (!element || !element.id) {
-    focusSnapshot = null;
-    return;
-  }
+  if (!element || !element.id) return null;
 
-  focusSnapshot = {
+  return {
     id: element.id,
     start: typeof element.selectionStart === 'number' ? element.selectionStart : null,
     end: typeof element.selectionEnd === 'number' ? element.selectionEnd : null,
   };
 }
 
-function restoreFocusState() {
+function restoreFocusState(focusSnapshot) {
   if (!focusSnapshot) return;
 
   const element = document.getElementById(focusSnapshot.id);
@@ -140,13 +135,18 @@ function updateChrome() {
   if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', 'false');
 }
 
+let renderGeneration = 0;
+
 async function renderPage() {
   if (!canAccessPage(state.page)) {
     state.page = 'dashboard';
     state.deviceId = null;
   }
+  const generation = ++renderGeneration;
+  const context = { isCurrent: () => generation === renderGeneration };
+
   syncUrlFromState();
-  captureFocusState();
+  const focusSnapshot = captureFocusState();
   updateChrome();
   applyRoleUi();
 
@@ -154,8 +154,9 @@ async function renderPage() {
   const renderer = PAGES[state.page] || renderDashboard;
 
   try {
-    await renderer(view);
+    if (await renderer(view, context) === false) return;
   } catch (error) {
+    if (!context.isCurrent()) return;
     console.error(error);
     view.innerHTML = `
       <section class="card">
@@ -164,9 +165,10 @@ async function renderPage() {
     toast(t('Gagal memuat halaman'), 'error');
   }
 
+  if (!context.isCurrent()) return;
   syncUrlFromState();
   applyRoleUi();
-  restoreFocusState();
+  restoreFocusState(focusSnapshot);
   updateAutoPollUi();
 }
 

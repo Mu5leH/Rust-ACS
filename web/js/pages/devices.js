@@ -220,8 +220,13 @@ function renderTable(devices, thresholds) {
     </div>`;
 }
 
-export async function renderDevices(view) {
-  const response = await api('/api/devices?' + buildQuery());
+export async function renderDevices(view, context = {}) {
+  const query = buildQuery();
+  const response = await api('/api/devices?' + query);
+  // Abaikan respons lama: jangan menimpa hasil pencarian yang lebih baru.
+  if (context.isCurrent && !context.isCurrent()) return false;
+  if (buildQuery() !== query) return false;
+
   const devices = response.items || [];
   const total = response.total || 0;
   const counts = response.counts || {};
@@ -232,6 +237,17 @@ export async function renderDevices(view) {
   const previousTableWrap = view.querySelector('.table-wrap');
   const previousLeft = previousTableWrap ? previousTableWrap.scrollLeft : 0;
   const previousTop = previousTableWrap ? previousTableWrap.scrollTop : 0;
+
+  // Pertahankan elemen input pencarian agar fokus dan kursor tidak lompat
+  // saat refresh selesai ketika pengguna sedang mengetik.
+  const previousSearch = view.querySelector('#devSearchInput');
+  const searchHadFocus = previousSearch && document.activeElement === previousSearch;
+  const searchStart = searchHadFocus && typeof previousSearch.selectionStart === 'number'
+    ? previousSearch.selectionStart
+    : null;
+  const searchEnd = searchHadFocus && typeof previousSearch.selectionEnd === 'number'
+    ? previousSearch.selectionEnd
+    : null;
 
   const pagination = renderPagination({
     page: state.devPage,
@@ -340,6 +356,22 @@ export async function renderDevices(view) {
             ${pagination}
           </section>`}
     </div>`;
+
+  if (previousSearch) {
+    const renderedSearch = view.querySelector('#devSearchInput');
+    if (renderedSearch) {
+      previousSearch.value = state.devSearch;
+      renderedSearch.replaceWith(previousSearch);
+      if (searchHadFocus) {
+        previousSearch.focus({ preventScroll: true });
+        if (searchStart !== null) {
+          try {
+            previousSearch.setSelectionRange(searchStart, searchEnd);
+          } catch (_) {}
+        }
+      }
+    }
+  }
 
   const newTableWrap = view.querySelector('.table-wrap');
   if (newTableWrap) {

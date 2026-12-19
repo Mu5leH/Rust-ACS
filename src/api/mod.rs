@@ -1509,6 +1509,10 @@ async fn refresh_device(
         );
     };
     let mut last_tid = String::new();
+    // Manual refresh must re-probe the WLAN subtree even if an old transient
+    // 9005 fault previously marked it unsupported; otherwise clients/config
+    // would stay frozen indefinitely.
+    cwmp::clear_wlan_unsupported_subtrees(&st.db, &id);
     let unsupported = cwmp::get_unsupported_subtrees(&st.db, &id);
     for subtree in st.vendor.refresh_subtrees_for(&dev.data_model) {
         if unsupported.contains(&subtree) {

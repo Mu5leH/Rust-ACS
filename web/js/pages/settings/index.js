@@ -41,12 +41,13 @@ function renderTabPanel(id, activeTab, content) {
     </div>`;
 }
 
-export async function renderSettings(view) {
+export async function renderSettings(view, context = {}) {
   const [settings, profiles, users] = await Promise.all([
     api('/api/settings'),
     api('/api/profiles'),
     api('/api/users'),
   ]);
+  if (context.isCurrent && !context.isCurrent()) return;
   state.settingsUsers = Array.isArray(users) ? users : [];
 
   const activeTab = activeTabFromSession();

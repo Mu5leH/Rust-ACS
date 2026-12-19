@@ -251,6 +251,43 @@ pub fn get_unsupported_subtrees(db: &Db, device_id: &str) -> std::collections::H
         .collect()
 }
 
+const WLAN_TR098_ROOT: &str = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.";
+
+/// Fallback paths when the full WLANConfiguration subtree is rejected by an
+/// ONT. Try WLAN 1 subtree first; if that is also rejected, refresh the
+/// important leaves individually so SSID, client list, and TotalAssociations
+/// keep updating (and stale clients can be pruned) instead of freezing forever.
+fn wlan_fallback_paths(unsupported: &std::collections::HashSet<String>) -> Vec<String> {
+    let primary = format!("{WLAN_TR098_ROOT}1.");
+    if !unsupported.contains(&primary) {
+        return vec![primary];
+    }
+    [
+        format!("{WLAN_TR098_ROOT}1.SSID"),
+        format!("{WLAN_TR098_ROOT}1.AssociatedDevice."),
+        format!("{WLAN_TR098_ROOT}1.TotalAssociations"),
+    ]
+    .into_iter()
+    .filter(|p| !unsupported.contains(p))
+    .collect()
+}
+
+/// Forget learned "unsupported" WLAN marks so a manual refresh (or device
+/// reboot) can re-probe the full WLAN subtree instead of being skipped forever.
+pub fn clear_wlan_unsupported_subtrees(db: &Db, device_id: &str) {
+    let mut set = get_unsupported_subtrees(db, device_id);
+    let before = set.len();
+    set.retain(|p| !p.starts_with(WLAN_TR098_ROOT));
+    if set.len() == before {
+        return;
+    }
+    let mut list: Vec<String> = set.into_iter().collect();
+    list.sort();
+    let mut items = HashMap::new();
+    items.insert(unsupported_key(device_id), list.join("|"));
+    let _ = db.save_settings(&items);
+}
+
 pub fn resolve_superuser_params(
     vendor_profile: &str,
     pmap: &HashMap<String, String>,
@@ -1442,6 +1479,7 @@ pub async fn cwmp_handler(
                     );
                 }
             } else if inf.events.iter().any(|ev| event_is_boot(ev)) {
+                clear_wlan_unsupported_subtrees(&state.db, &device_id);
                 if let Ok(n) = state
                     .db
                     .fail_waiting_transfers(&device_id, "CPE reboot sebelum TransferComplete diterima")
@@ -1692,29 +1730,23 @@ pub async fn cwmp_handler(
                 };
                 let unsupported = get_unsupported_subtrees(&state.db, &device_id);
                 for subtree in subtrees {
-                    let effective = if unsupported.contains(&subtree) {
-                        // Fallback untuk ONT yang menolak parent WLANConfiguration. (coba .1. lalu .1.SSID)
-                        if subtree == "InternetGatewayDevice.LANDevice.1.WLANConfiguration." {
-                            let fb1 = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.".to_string();
-                            let fb2 = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID".to_string();
-                            if !unsupported.contains(&fb1) {
-                                fb1
-                            } else if !unsupported.contains(&fb2) {
-                                fb2
-                            } else {
-                                continue;
-                            }
+                    let effective_paths: Vec<String> = if unsupported.contains(&subtree) {
+                        // Fallback untuk ONT yang menolak parent WLANConfiguration.
+                        if subtree == format!("{WLAN_TR098_ROOT}") {
+                            wlan_fallback_paths(&unsupported)
                         } else {
-                            continue;
+                            Vec::new()
                         }
                     } else {
-                        subtree
+                        vec![subtree]
                     };
-                    let _ = state.db.enqueue_task(
-                        &device_id,
-                        "get_params",
-                        &serde_json::json!({ "paths": [effective] }),
-                    );
+                    for effective in effective_paths {
+                        let _ = state.db.enqueue_task(
+                            &device_id,
+                            "get_params",
+                            &serde_json::json!({ "paths": [effective] }),
+                        );
+                    }
                 }
             }
 
@@ -1858,9 +1890,15 @@ pub async fn cwmp_handler(
                             dev.active_devices = tel.active_devices;
                         }
                         if tel.uptime_seconds > 0 { dev.uptime_seconds = tel.uptime_seconds; }
-                        let _ = state
+                        if let Err(e) = state
                             .db
-                            .upsert_device_inform_with_prune(&dev, &params, &prune_prefixes);
+                            .upsert_device_inform_with_prune(&dev, &params, &prune_prefixes)
+                        {
+                            warn!(
+                                "DB upsert after GetParameterValues error on {}: {}",
+                                sess.device_id, e
+                            );
+                        }
                     }
                 }
                 return dispatch_next_or_close(&state, &sid);
@@ -2542,23 +2580,29 @@ pub async fn cwmp_handler(
                         }
                         // Instant fallback dalam sesi CWMP yang sama jika parent WLANConfiguration. ditolak
                         let unsupported = get_unsupported_subtrees(&state.db, &sess.device_id);
-                        if sess.active_task_paths.iter().any(|p| p == "InternetGatewayDevice.LANDevice.1.WLANConfiguration.") {
-                            let fb1 = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.".to_string();
-                            if !unsupported.contains(&fb1) {
+                        let active_paths = &sess.active_task_paths;
+                        if active_paths.iter().any(|p| p.as_str() == WLAN_TR098_ROOT) {
+                            for fb in wlan_fallback_paths(&unsupported) {
                                 let _ = state.db.enqueue_task(
                                     &sess.device_id,
                                     "get_params",
-                                    &serde_json::json!({ "paths": [fb1] }),
+                                    &serde_json::json!({ "paths": [fb] }),
                                 );
                             }
-                        } else if sess.active_task_paths.iter().any(|p| p == "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.") {
-                            let fb2 = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID".to_string();
-                            if !unsupported.contains(&fb2) {
-                                let _ = state.db.enqueue_task(
-                                    &sess.device_id,
-                                    "get_params",
-                                    &serde_json::json!({ "paths": [fb2] }),
-                                );
+                        } else if active_paths.iter().any(|p| *p == format!("{WLAN_TR098_ROOT}1.")) {
+                            let leaf_fallbacks = [
+                                format!("{WLAN_TR098_ROOT}1.SSID"),
+                                format!("{WLAN_TR098_ROOT}1.AssociatedDevice."),
+                                format!("{WLAN_TR098_ROOT}1.TotalAssociations"),
+                            ];
+                            for fb in leaf_fallbacks {
+                                if !unsupported.contains(&fb) {
+                                    let _ = state.db.enqueue_task(
+                                        &sess.device_id,
+                                        "get_params",
+                                        &serde_json::json!({ "paths": [fb] }),
+                                    );
+                                }
                             }
                         }
                         info!(

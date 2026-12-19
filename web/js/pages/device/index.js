@@ -56,7 +56,7 @@ function actionButton(action, label, iconName, id, extraClass = '', title = '') 
     </button>`;
 }
 
-export async function renderDeviceDetail(view) {
+export async function renderDeviceDetail(view, renderContext = {}) {
   if (!state.deviceId) {
     view.innerHTML = `
       <div class="detail-shell">
@@ -68,6 +68,7 @@ export async function renderDeviceDetail(view) {
   }
 
   const response = await api('/api/devices/' + encodeURIComponent(state.deviceId));
+  if (renderContext.isCurrent && !renderContext.isCurrent()) return;
   const device = response.device;
   const params = response.parameters || [];
   const tasks = response.tasks || [];

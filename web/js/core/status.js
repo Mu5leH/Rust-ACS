@@ -4,6 +4,22 @@ import { AUTO_POLL_OPTIONS, state } from './state.js';
 import { t } from './i18n.js';
 
 let autoPollTimer = null;
+let autoPollBusy = false;
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image', 'hidden',
+]);
+
+function isUserEditing() {
+  const element = document.activeElement;
+  if (!element) return false;
+  if (element.isContentEditable) return true;
+  if (element.tagName === 'TEXTAREA') return true;
+  if (element.tagName === 'INPUT') {
+    return !NON_TEXT_INPUT_TYPES.has((element.type || 'text').toLowerCase());
+  }
+  return false;
+}
 
 export function formatPollInterval(ms) {
   return ms >= 60000
@@ -56,9 +72,19 @@ export function startAutoPoll() {
 
   const tick = async () => {
     autoPollTimer = setTimeout(tick, state.autoPollMs);
-    if (!state.autoPollOn) return;
+    if (!state.autoPollOn || autoPollBusy || document.hidden) return;
+    // Jangan menimpa halaman saat pengguna sedang mengetik/mengubah input,
+    // supaya fokus, kursor, dan hasil pencarian tidak berubah di tengah ketikan.
+    if (isUserEditing()) return;
     if (state.page === 'devices' && state.selectedDeviceIds.size > 0) return;
-    if (state.page === 'dashboard' || state.page === 'devices' || state.page === 'resources') await refresh();
+    if (state.page !== 'dashboard' && state.page !== 'devices' && state.page !== 'resources') return;
+
+    autoPollBusy = true;
+    try {
+      await refresh();
+    } finally {
+      autoPollBusy = false;
+    }
   };
 
   autoPollTimer = setTimeout(tick, state.autoPollMs);

@@ -65,7 +65,7 @@ function renderFaultDetail(detail, hasParams) {
   return `<details class="fault-detail"><summary>${summary}</summary><pre>${esc(pretty)}</pre></details>`;
 }
 
-export async function renderFaults(view) {
+export async function renderFaults(view, context = {}) {
   const params = new URLSearchParams({
     page: String(state.faultPage),
     limit: String(state.faultLimit),
@@ -73,6 +73,7 @@ export async function renderFaults(view) {
   if (state.faultDevice && state.faultDevice.trim()) params.set('device_id', state.faultDevice.trim());
   if (state.faultCode && state.faultCode.trim()) params.set('code', state.faultCode.trim());
   const pageData = await api(`/api/faults?${params.toString()}`);
+  if (context.isCurrent && !context.isCurrent()) return;
   const list = pageData.items || [];
   const total = pageData.total || 0;
   state.faultPage = pageData.page || 1;

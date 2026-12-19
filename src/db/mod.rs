@@ -1,7 +1,7 @@
 use anyhow::Result;
 use time::{format_description::well_known::Rfc3339, Duration as TimeDuration, OffsetDateTime};
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
@@ -593,7 +593,11 @@ impl Db {
         prune_prefixes: &[String],
     ) -> Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        // Start with a write lock (IMMEDIATE). A deferred transaction that
+        // SELECTs first (prune scan) and upgrades to a writer later can fail
+        // immediately with SQLITE_BUSY_SNAPSHOT under concurrent CWMP writes,
+        // causing stale parameters to silently survive.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for prefix in prune_prefixes {
             let p = prefix.trim();
             if p.is_empty() {

@@ -248,7 +248,7 @@ pub fn parse_cwmp_xml(xml: &str) -> CwmpMessage {
                 if cur == "ID" && parent == "Header" {
                     cwmp_id = text;
                 } else if in_pvs && cur == "Name" {
-                    cur_param_name = text;
+                    cur_param_name = text.trim().to_string();
                 } else if in_pvs && cur == "Value" {
                     cur_param_val = text;
                 } else if in_info && cur == "Name" {

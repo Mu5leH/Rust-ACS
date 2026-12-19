@@ -155,8 +155,9 @@ function renderInterfaces(interfaces) {
     </div>`;
 }
 
-export async function renderResources(view) {
+export async function renderResources(view, context = {}) {
   const data = await api('/api/resources');
+  if (context.isCurrent && !context.isCurrent()) return;
   const current = data.current || {};
   const server = current.server || {};
   const app = current.app || {};

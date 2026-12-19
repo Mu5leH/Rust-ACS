@@ -7,8 +7,9 @@ import {
   setVendorProfilesCache,
 } from '../core/vendor-ui.js';
 
-export async function renderProfiles(view) {
+export async function renderProfiles(view, context = {}) {
   const profiles = await api('/api/profiles');
+  if (context.isCurrent && !context.isCurrent()) return;
   setVendorProfilesCache(profiles);
 
   const rows = profiles.map((profile) => `

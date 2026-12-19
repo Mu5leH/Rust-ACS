@@ -446,7 +446,7 @@ function renderTasks(tasksPage) {
     </div>`;
 }
 
-export async function renderAcs(view) {
+export async function renderAcs(view, context = {}) {
   const taskParams = new URLSearchParams({
     page: String(state.acsTaskPage),
     limit: String(state.acsTaskLimit),
@@ -461,6 +461,7 @@ export async function renderAcs(view) {
     api('/api/acs/files'),
     api(`/api/tasks?${taskParams.toString()}`),
   ]);
+  if (context.isCurrent && !context.isCurrent()) return;
 
   state.acsPresets = presets;
   state.acsProvisions = provisions;
