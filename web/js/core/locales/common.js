@@ -9,6 +9,8 @@ export const en = {
   'Kembali ke Dashboard': 'Back to Dashboard',
   'Navigasi utama': 'Main navigation',
   'Buka navigasi': 'Open navigation',
+  'Ciutkan sidebar': 'Collapse sidebar',
+  'Bentangkan sidebar': 'Expand sidebar',
   'Jeda/aktifkan muat ulang otomatis': 'Pause/resume auto refresh',
   'Ganti tema': 'Change theme',
   'Keluar': 'Sign out',

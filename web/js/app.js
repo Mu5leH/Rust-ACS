@@ -19,7 +19,7 @@ import { renderProfiles } from './pages/profiles.js';
 import { renderResources } from './pages/resources.js';
 
 import { acsActions } from './actions/acs.js';
-import { appActions } from './actions/app.js';
+import { appActions, syncSidebarCollapseUi } from './actions/app.js';
 import { deviceActions } from './actions/devices.js';
 import { deviceDetailActions } from './actions/device-detail.js';
 import { faultsActions, importActions } from './actions/misc.js';
@@ -56,6 +56,7 @@ const VIEWER_ALLOWED_ACTIONS = new Set([
   'toggle-detail-section',
   'toggle-panel',
   'toggle-sidebar',
+  'toggle-sidebar-collapse',
   'close-sidebar',
   'close-tag-dialog',
   'close-vendor-dialog',
@@ -296,6 +297,7 @@ function startClock() {
 
 async function initApp() {
   initI18n();
+  syncSidebarCollapseUi();
   applyStateFromLocation();
   setRenderer(renderPage);
   registerActions({

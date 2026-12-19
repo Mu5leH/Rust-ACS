@@ -17,6 +17,7 @@
   height: 100vh;
   background: var(--surface);
   border-right: 1px solid var(--border);
+  transition: width 0.18s ease;
 }
 
 .sidebar-head {
@@ -217,6 +218,51 @@
   display: none;
 }
 
+.desktop-nav-btn .icon {
+  transition: transform 0.18s ease;
+}
+
+@media (min-width: 961px) {
+  html.sidebar-collapsed .sidebar {
+    width: 64px;
+  }
+
+  html.sidebar-collapsed .sidebar-head {
+    justify-content: center;
+    padding: 0 8px;
+  }
+
+  html.sidebar-collapsed .brand {
+    justify-content: center;
+  }
+
+  html.sidebar-collapsed .brand-text,
+  html.sidebar-collapsed .sidebar-section-label,
+  html.sidebar-collapsed .sidebar-foot,
+  html.sidebar-collapsed .nav-item span {
+    display: none;
+  }
+
+  html.sidebar-collapsed .sidebar-nav {
+    align-items: center;
+    padding: 10px 8px 12px;
+  }
+
+  html.sidebar-collapsed .nav-item {
+    justify-content: center;
+    padding: 9px 0;
+  }
+
+  html.sidebar-collapsed .nav-item .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  html.sidebar-collapsed .desktop-nav-btn .icon {
+    transform: rotate(180deg);
+  }
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -372,6 +418,10 @@ body.auth-locked .app-shell {
 
   .mobile-nav-btn {
     display: inline-grid;
+  }
+
+  .desktop-nav-btn {
+    display: none;
   }
 
   .topbar {

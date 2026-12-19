@@ -15,6 +15,16 @@ function setSidebar(open) {
   if (toggle) toggle.setAttribute('aria-expanded', String(open));
 }
 
+export function syncSidebarCollapseUi() {
+  const collapsed = document.documentElement.classList.contains('sidebar-collapsed');
+  const button = $('#sidebarCollapseBtn');
+  if (!button) return;
+  const label = collapsed ? t('Bentangkan sidebar') : t('Ciutkan sidebar');
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-expanded', String(!collapsed));
+}
+
 export const appActions = {
   go: async (el) => {
     state.page = el.dataset.page || 'dashboard';
@@ -50,6 +60,15 @@ export const appActions = {
 
   'close-sidebar': () => {
     setSidebar(false);
+  },
+
+  'toggle-sidebar-collapse': () => {
+    const collapsed = !document.documentElement.classList.contains('sidebar-collapsed');
+    document.documentElement.classList.toggle('sidebar-collapsed', collapsed);
+    try {
+      localStorage.setItem('rust_acs_sidebar_collapsed', String(collapsed));
+    } catch (_) {}
+    syncSidebarCollapseUi();
   },
 
   'toggle-theme': () => {
