@@ -10,8 +10,8 @@
 
 [![Backend](https://img.shields.io/badge/Backend-Rust%20(Tokio%20%2B%20Axum)-orange?style=flat-square)](#)
 [![Frontend](https://img.shields.io/badge/Frontend-Vanilla%20JS%20%2B%20CSS%20(Embedded)-f7df1e?style=flat-square)](#)
-[![Binary Size](https://img.shields.io/badge/Binary-~9%20MB-00f5b8?style=flat-square)](#)
-[![RAM Usage](https://img.shields.io/badge/RAM-~32%20MB%20(834%20ONT)-38bdf8?style=flat-square)](#)
+[![Binary Size](https://img.shields.io/badge/Binary-~11%20MB-00f5b8?style=flat-square)](#)
+[![RAM Usage](https://img.shields.io/badge/RAM-~140%20MB%20(790%20ONT)-38bdf8?style=flat-square)](#)
 [![Arch](https://img.shields.io/badge/Target-Armbian%20ARM64%20%7C%20Linux%20x86__64-6366f1?style=flat-square)](#)
 [![NBI](https://img.shields.io/badge/GenieACS%20NBI-Port%207557%20Compatible-10b981?style=flat-square)](#)
 
@@ -24,6 +24,7 @@
 - [About the Application](#tentang-aplikasi)
 - [Credits & Attribution](#kredit-atribusi)
 - [UI Preview](#preview-tampilan)
+- [Quick Usage Guide](#panduan-penggunaan)
 - [Full Feature Set](#fitur-lengkap)
   - [Core TR-069 / CWMP Engine](#fitur-cwmp)
   - [GenieACS-Compatible NBI API](#fitur-nbi)
@@ -48,7 +49,7 @@
 
 **Rust-ACS** is an **Auto Configuration Server (ACS)** application based on the **TR-069 / CWMP** protocol with **its entire backend written from scratch in Rust** — no Node.js, no Python, and no MongoDB. Its Web Dashboard UI is **vanilla HTML/CSS/JavaScript** (no framework, no `npm`, no build step) embedded into the binary at compile time.
 
-Everything needed for **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Web Dashboard UI, GenieACS Import, and ONT Vendor Profiles) is packaged in **1 single binary file (~9 MB)** + **1 SQLite database file (WAL mode)**. There are no external runtimes to install — just the binary + SQLite.
+Everything needed for **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Web Dashboard UI, GenieACS Import, and ONT Vendor Profiles) is packaged in **1 single binary file (~11 MB)** + **1 SQLite database file (WAL mode)**. There are no external runtimes to install — just the binary + SQLite.
 
 ### 🧱 Stack & Code Composition
 
@@ -76,23 +77,23 @@ Thanks to **Alijaya** for the contribution and foundation of this project.
 
 | Aspect | Old Stack (GenieACS + MongoDB + Python) | **Rust-ACS (Rust Backend + Embedded UI)** |
 | :--- | :--- | :--- |
-| **RAM Usage (834 ONTs)** | ~1,300 MB | **~32 MB** |
+| **RAM Usage (790 ONTs)** | ~1,300 MB | **~140 MB** |
 | **Number of Services** | 5–6 separate services | **1 single binary (`systemd`)** |
 | **Database** | MongoDB | **SQLite WAL + connection pool + indexes** |
 | **Installation** | Node.js, npm, MongoDB, Python, pip | **Copy 1 binary file & run** |
 | **NBI Compatibility** | Port `7557` | **Compatible with Port `7557` (+ optional Basic Auth)** |
 
-> Latest test: **834 ONTs** registered (705 online) — process RSS **~32 MB**, `systemd` MemoryCurrent **~59 MB** (including page cache).
+> Latest test: **790 ONTs** registered (~700 active/online) — process RSS **~140 MB**, `systemd` MemoryCurrent **~160–230 MB** (including page cache, varies with load).
 
 ---
 
 <a id="preview-tampilan"></a>
 ## 📸 UI Preview
 
-**Sidebar + topbar** layout, **Dark / Light** mode (coffee-accented light mode), mobile responsive, persistent URLs, and 15-second *live auto-refresh*.
+**Sidebar + topbar** layout, **Dark / Light** mode (coffee-accented light mode), mobile responsive (topbar automatically becomes two rows at ≤640px), persistent URLs, and 15-second *live auto-refresh*. All screenshots below use masked data (IPs, credentials, serials/PPPoE, and MACs).
 
-### 1. Dashboard — Network Overview & Optical Power Distribution
-Shows total devices, online/offline counts, critical optical power, task queue, vendor distribution, and RX signal quality distribution (Optimal / Good / Warning / Critical) with thresholds configurable in Settings.
+### 1. Dashboard — Network Overview, Operational Health & Optical Power Distribution
+Shows **790 registered devices**, active/offline/stale status, critical optical power, task queue, operational health (CWMP sessions, pending/running tasks, task history capped at 500), vendor distribution, and RX signal quality distribution (Optimal / Good / Warning / Critical) with thresholds configurable in Settings.
 
 ![Dashboard](docs/screenshots/01-dashboard-masked.png)
 
@@ -101,8 +102,8 @@ Device list with server-side pagination (25/50/100 per page), status/vendor filt
 
 ![ONT Devices](docs/screenshots/02-devices-masked.png)
 
-### 3. Device Detail — 8 Live CRUD Tabs
-Tabs: **Summary, WAN, WLAN, LAN, User, Diagnostics, All Parameters, Tasks**. The `Summary` tab displays ONT identity, optical RX/TX, temperature, WiFi clients per band (2.4 GHz / 5 GHz), uptime/PON mode, PPPoE, VLAN, tags, and a modem Web GUI link.
+### 3. Device Detail — 10 Live CRUD Tabs
+Tabs: **Summary, WAN, WLAN, LAN, User, Diagnostics, Attributes, All Parameters, Tasks, CWMP History**. The `Summary` tab displays ONT identity, optical RX/TX, temperature, WiFi clients per band (2.4 GHz / 5 GHz), uptime/PON mode, PPPoE, VLAN, tags, and a modem Web GUI link.
 
 ![Detail Summary](docs/screenshots/03-detail-summary-masked.png)
 
@@ -111,15 +112,38 @@ Complete WAN table with inline editing, WAN slot deletion, **Add WAN**, plus a *
 
 ![Detail WAN & Port Forwarding](docs/screenshots/04-detail-wan-masked.png)
 
-### 5. Settings — Manual Optical Power Thresholds
-**Optimal**, **Good**, and **Critical** (dBm) limits can be changed manually. These values are used by the dashboard, the Critical Attenuation filter, the device list RX meter, and RX classification in device details.
+### 5. Settings — Operations & Optical Power Thresholds
+The **Operations** tab combines automatic refresh, Periodic Inform, global Connection Request credentials (masked), and **Optimal / Good / Critical** (dBm) thresholds. These thresholds are used by the dashboard, the Critical Attenuation filter, the device list RX meter, and RX classification in device details.
 
-![Settings Optical Thresholds](docs/screenshots/05-settings-optical-masked.png)
+![Settings Operations & Optical Thresholds](docs/screenshots/05-settings-optical-masked.png)
 
 ### 6. Settings — NBI & CWMP Authentication
-Enable/disable **Basic Auth** for GenieACS NBI (`:7557`) and CWMP/TR-069 (`:7547`) along with their credentials.
+Enable/disable **Basic Auth** for GenieACS NBI (`:7557`) and CWMP/TR-069 (`:7547`) along with their credentials (masked), plus the per-device CWMP request rate limit.
 
 ![Settings NBI & CWMP Auth](docs/screenshots/06-settings-security-masked.png)
+
+### 7. Resources — Real-time App & Server Resource Usage
+The `/resources` page displays server CPU vs Rust-ACS app CPU on the same scale (share of total server CPU capacity), core details (`≈ x core of N cores`), RAM/swap, load average, disk & SQLite, process I/O, threads/FDs, and network throughput with a ~5-minute history chart.
+
+![Resource Usage](docs/screenshots/07-resources-masked.png)
+
+### 8. Mobile View — Two-row Topbar
+At ≤640px, the topbar splits into two rows: page title + menu button on top, then action buttons (language, auto-refresh, theme, user badge with ellipsis, logout) on the second row so they no longer overlap.
+
+![Mobile View](docs/screenshots/08-mobile-dashboard-masked.png)
+
+---
+
+<a id="panduan-penggunaan"></a>
+## 🧭 Quick Usage Guide
+
+1. **Login** — open `http://<SERVER-IP>:15100` (or `/login`). Default admin login is `admin` / `admin123`; change the password in **Settings → Accounts & Roles** before exposing it publicly.
+2. **Dashboard** (`/dashboard`) — total devices, active/offline/stale devices, critical attenuation, task queue, operational health, vendor distribution, and devices needing attention. The **Done / failed** card shows task history; only the **latest 500** final tasks are kept (auto-pruned), so `500 / 0` with the “history capped at 500” hint is the history limit, not a failure.
+3. **Resources** (`/resources`) — monitor CPU, RAM/swap, load average, disk, SQLite, process I/O, threads/FDs, and server network throughput in real time. **App CPU** uses the same scale as server CPU (share of total capacity; e.g. `1.05 core of 8 cores`), with per-core CPU details in the process panel. Data is also available via `GET /api/resources` and Prometheus metrics at `/metrics`.
+4. **Devices** (`/devices`) — search/filter/sort devices, then open **Details** to manage WAN, WLAN, LAN, User, Diagnostics, Attributes, parameters, tasks, and CWMP history. Quick actions: Summon, Refresh Parameters, Full scan, Firmware, Reboot, Factory reset.
+5. **Faults** (`/faults`) & **ACS** (`/acs`) — view fault history and manage presets, provisions, virtual parameters, firmware files, and the task queue.
+6. **Settings** (`/settings`) — tabs **Operations** (refresh, Periodic Inform, optical thresholds, timezone), **Identity** (brand/logo), **Security** (NBI/CWMP auth & rate limit), **Accounts & Roles**, **Bulk**, and **Vendor**.
+7. **Mobile** — at ≤640px the sidebar becomes a drawer and the topbar becomes two rows; the user badge truncates cleanly with an ellipsis (`…`) when the name is too long.
 
 ---
 
@@ -154,7 +178,7 @@ Enable/disable **Basic Auth** for GenieACS NBI (`:7557`) and CWMP/TR-069 (`:7547
 <a id="fitur-dashboard-ui"></a>
 ### 3. Modern Dashboard & UI
 - **Sidebar + topbar** layout, **Dark / Light Mode** (coffee-accented light mode), mobile drawer.
-- **Persistent URLs**: `/dashboard`, `/devices`, `/devices/<id>?tab=wan`, `/faults`, `/acs?tab=tasks`, `/settings`, `/import`, `/profiles`; refresh stays on the same page, and browser Back/Forward works.
+- **Persistent URLs**: `/dashboard`, `/devices`, `/devices/<id>?tab=wan`, `/faults`, `/acs?tab=tasks`, `/resources`, `/settings`, `/import`, `/profiles`; refresh stays on the same page, and browser Back/Forward works.
 - **Bilingual interface**: Indonesian and English, switchable via the language button (globe icon) in the topbar or login page; the choice is saved in the browser.
 - **Full `/login` page** (no dashboard behind it), redirects back to the target page after login.
 - **Server-side pagination** for Devices, Tasks, Faults, and device parameters.
@@ -170,6 +194,7 @@ Enable/disable **Basic Auth** for GenieACS NBI (`:7557`) and CWMP/TR-069 (`:7547
 - **Firmware from UI**: upload files to ACS storage, pick a local firmware file when pushing (or enter a manual URL), and push directly from the Files tab.
 - **Task control**: cancel task, clear pending per device, task status filter with counts, and attempts/last_error display.
 - **Operational health dashboard** (CWMP sessions, task statuses, active/stale/offline devices, uptime) and **per-device CWMP rate limit** setting under Settings → Security.
+- **Application & server resource usage** at `/resources`: CPU, RAM/swap, load average, disk, SQLite database, Rust-ACS process I/O, threads/FDs, and network throughput with a 5-minute history chart; also available via `GET /api/resources` and Prometheus metrics at `/metrics`.
 - **Faults**: filter by fault code and Device ID, with direct link to device detail.
 
 <a id="fitur-pengaturan"></a>
@@ -408,6 +433,7 @@ curl -u acs:acs123 -X PUT "http://<SERVER-IP>:7557/files/firmware.bin" --data-bi
 | `/devices/<device-id>?tab=wan` | Device detail + active tab |
 | `/faults` | Fault history |
 | `/acs?tab=tasks` | ACS Engine |
+| `/resources` | Application & server resource usage |
 | `/settings` | Settings |
 | `/import` | GenieACS Import |
 | `/profiles` | Vendor Profiles |

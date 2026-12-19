@@ -242,6 +242,14 @@
   background: var(--muted);
 }
 
+.status-pill .pill-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .content {
   flex: 1;
   width: 100%;
@@ -380,13 +388,49 @@ body.auth-locked .app-shell {
 }
 
 @media (max-width: 640px) {
+  .topbar {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-height: 0;
+    padding: 8px 12px;
+  }
+
+  .topbar-left {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
   .topbar-title {
-    display: none;
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .topbar-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 0;
   }
 
   .status-pill {
+    flex-shrink: 0;
     padding: 4px 8px;
     font-size: 10px;
+  }
+
+  .topbar-actions > .icon-button {
+    flex-shrink: 0;
+  }
+
+  #sessionUserBadge {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 46vw;
+    overflow: hidden;
   }
 
   .footer {

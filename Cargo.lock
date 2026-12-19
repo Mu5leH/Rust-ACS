@@ -1001,12 +1001,13 @@ dependencies = [
 
 [[package]]
 name = "rust-acs"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
  "futures-util",
+ "libc",
  "md5",
  "mime_guess",
  "quick-xml",

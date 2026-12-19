@@ -3,6 +3,7 @@ mod cwmp;
 mod db;
 mod integrations;
 mod nbi;
+mod resources;
 mod util;
 mod vendor;
 
@@ -160,6 +161,21 @@ async fn main() -> anyhow::Result<()> {
         .layer(DefaultBodyLimit::max(cwmp_max_body_bytes))
         .with_state(cwmp_state);
 
+    let resource_monitor = resources::ResourceMonitor::new(&db_path);
+    let sampler_monitor = resource_monitor.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(resources::sample_interval());
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            let monitor = sampler_monitor.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                monitor.sample();
+            })
+            .await;
+        }
+    });
+
     let api_state = api::ApiState {
         db: database.clone(),
         vendor: vendor_engine.clone(),
@@ -167,6 +183,7 @@ async fn main() -> anyhow::Result<()> {
         login_limits: Arc::new(Mutex::new(std::collections::HashMap::new())),
         sessions: api_cwmp_sessions,
         started_at: std::time::Instant::now(),
+        resources: resource_monitor.clone(),
     };
     let admin_app = api::admin_router(api_state);
     let nbi_app = nbi::nbi_router(nbi::NbiState {

@@ -104,6 +104,7 @@ export const en = {
   'Menunggu transfer: {count}': 'Waiting transfer: {count}',
   'Selesai / gagal': 'Done / failed',
   'Dibatalkan: {count}': 'Cancelled: {count}',
+  'riwayat maks. 500': 'history capped at 500',
   'Perangkat aktif': 'Active devices',
   '{stale} stale · {offline} offline': '{stale} stale · {offline} offline',
   'Antrean task cukup tinggi: {count}': 'Task queue is high: {count}',
@@ -209,4 +210,6 @@ export const en = {
     'Counted per device/session, not per IP — safe for many ONTs behind the same NAT. Set 0 to disable rate limiting. Default 1200 requests/minute per device.',
   'Rate limit CWMP harus berupa angka bulat 0 atau lebih besar': 'CWMP rate limit must be a whole number, 0 or greater',
   'Rate limit CWMP tidak valid': 'Invalid CWMP rate limit',
+  'Sumber Daya': 'Resources',
+  'Penggunaan resource': 'Resource usage',
 };

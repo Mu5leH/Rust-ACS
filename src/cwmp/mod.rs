@@ -617,6 +617,20 @@ pub fn get_unsupported_set_params(
         .collect()
 }
 
+/// Match a parameter name against learned unsupported names. CPE faults often
+/// report a parent object path (trailing dot) such as `...WebUserInfo.` while
+/// the task sets its children (`...WebUserInfo.UserName`), so treat those
+/// learned parent paths as covering every descendant.
+fn set_param_is_unsupported(
+    unsupported: &std::collections::HashSet<String>,
+    name: &str,
+) -> bool {
+    unsupported.contains(name)
+        || unsupported
+            .iter()
+            .any(|bad| bad.ends_with('.') && name.starts_with(bad.as_str()))
+}
+
 fn mark_unsupported_set_params(db: &Db, device_id: &str, names: &[String]) {
     if names.is_empty() {
         return;
@@ -846,7 +860,7 @@ fn dispatch_next_or_close(state: &CwmpState, sid: &str) -> axum::response::Respo
                                     skipped.push(name);
                                     return None;
                                 }
-                                if unsupported.contains(&name) {
+                                if set_param_is_unsupported(&unsupported, &name) {
                                     skipped.push(name);
                                     return None;
                                 }
@@ -2653,7 +2667,11 @@ pub async fn cwmp_handler(
                                         .iter()
                                         .filter(|item| {
                                             let name = item["name"].as_str().unwrap_or("");
-                                            !invalid_names.iter().any(|bad| bad == name)
+                                            !invalid_names.iter().any(|bad| {
+                                                bad == name
+                                                    || (bad.ends_with('.')
+                                                        && name.starts_with(bad.as_str()))
+                                            })
                                         })
                                         .cloned()
                                         .collect();
@@ -2709,7 +2727,10 @@ pub async fn cwmp_handler(
                             &body,
                         );
 
-                        if !remaining.is_empty() && isolation_enqueued == 0 {
+                        if !remaining.is_empty()
+                            && remaining.len() < active_params.len()
+                            && isolation_enqueued == 0
+                        {
                             let mut retry = sess
                                 .active_task_payload
                                 .clone()
@@ -3125,6 +3146,34 @@ fn extract_digest_field(header: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_set_param_matches_learned_parent_prefix() {
+        let unsupported = std::collections::HashSet::from([
+            "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.".to_string(),
+            "InternetGatewayDevice.LANDevice.1.Hosts.Host.1.IPAddress".to_string(),
+        ]);
+        assert!(set_param_is_unsupported(
+            &unsupported,
+            "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName"
+        ));
+        assert!(set_param_is_unsupported(
+            &unsupported,
+            "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword"
+        ));
+        assert!(set_param_is_unsupported(
+            &unsupported,
+            "InternetGatewayDevice.LANDevice.1.Hosts.Host.1.IPAddress"
+        ));
+        assert!(!set_param_is_unsupported(
+            &unsupported,
+            "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfoOther.UserName"
+        ));
+        assert!(!set_param_is_unsupported(
+            &unsupported,
+            "InternetGatewayDevice.ManagementServer.URL"
+        ));
+    }
 
     #[test]
     fn user_param_resolver_only_returns_cached_paths() {

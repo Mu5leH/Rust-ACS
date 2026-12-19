@@ -16,6 +16,7 @@ import { renderFaults } from './pages/faults.js';
 import { renderSettings } from './pages/settings/index.js';
 import { renderImport } from './pages/import.js';
 import { renderProfiles } from './pages/profiles.js';
+import { renderResources } from './pages/resources.js';
 
 import { acsActions } from './actions/acs.js';
 import { appActions } from './actions/app.js';
@@ -30,6 +31,7 @@ const PAGES = {
   devices: renderDevices,
   detail: renderDeviceDetail,
   acs: renderAcs,
+  resources: renderResources,
   faults: renderFaults,
   settings: renderSettings,
   import: renderImport,

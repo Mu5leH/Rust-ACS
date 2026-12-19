@@ -10,8 +10,8 @@
 
 [![Backend](https://img.shields.io/badge/Backend-Rust%20(Tokio%20%2B%20Axum)-orange?style=flat-square)](#)
 [![Frontend](https://img.shields.io/badge/Frontend-Vanilla%20JS%20%2B%20CSS%20(Embedded)-f7df1e?style=flat-square)](#)
-[![Binary Size](https://img.shields.io/badge/Binary-~9%20MB-00f5b8?style=flat-square)](#)
-[![RAM Usage](https://img.shields.io/badge/RAM-~32%20MB%20(834%20ONT)-38bdf8?style=flat-square)](#)
+[![Binary Size](https://img.shields.io/badge/Binary-~11%20MB-00f5b8?style=flat-square)](#)
+[![RAM Usage](https://img.shields.io/badge/RAM-~140%20MB%20(790%20ONT)-38bdf8?style=flat-square)](#)
 [![Arch](https://img.shields.io/badge/Target-Armbian%20ARM64%20%7C%20Linux%20x86__64-6366f1?style=flat-square)](#)
 [![NBI](https://img.shields.io/badge/GenieACS%20NBI-Port%207557%20Compatible-10b981?style=flat-square)](#)
 
@@ -24,6 +24,7 @@
 - [Tentang Aplikasi](#tentang-aplikasi)
 - [Kredit & Atribusi](#kredit-atribusi)
 - [Preview Tampilan](#preview-tampilan)
+- [Panduan Penggunaan](#panduan-penggunaan)
 - [Fitur Lengkap](#fitur-lengkap)
   - [Core TR-069 / CWMP Engine](#fitur-cwmp)
   - [GenieACS-Compatible NBI API](#fitur-nbi)
@@ -48,7 +49,7 @@
 
 **Rust-ACS** adalah aplikasi **Auto Configuration Server (ACS)** berbasis protokol **TR-069 / CWMP** dengan **seluruh backend ditulis dari nol dalam bahasa Rust** — tanpa Node.js, tanpa Python, dan tanpa MongoDB. Dashboard Web UI-nya adalah **HTML/CSS/JavaScript vanilla** (tanpa framework, tanpa `npm`, tanpa build step) yang di-embed ke dalam binary saat kompilasi.
 
-Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT) dikemas dalam **1 file binary tunggal (~9 MB)** + **1 file database SQLite (WAL mode)**. Tidak ada runtime eksternal yang perlu dipasang — cukup binary + SQLite.
+Seluruh kebutuhan **core TR-069** (CWMP Server, GenieACS-Compatible NBI API, Dashboard Web UI, Import GenieACS, dan Profil Vendor ONT) dikemas dalam **1 file binary tunggal (~11 MB)** + **1 file database SQLite (WAL mode)**. Tidak ada runtime eksternal yang perlu dipasang — cukup binary + SQLite.
 
 ### 🧱 Stack & Komposisi Kode
 
@@ -76,23 +77,23 @@ Terima kasih kepada **Alijaya** atas kontribusi dan fondasi awal project ini.
 
 | Aspek | Stack Lama (GenieACS + MongoDB + Python) | **Rust-ACS (Rust Backend + Embedded UI)** |
 | :--- | :--- | :--- |
-| **Pemakaian RAM (834 ONT)** | ~1.300 MB | **~32 MB** |
+| **Pemakaian RAM (790 ONT)** | ~1.300 MB | **~140 MB** |
 | **Jumlah Service** | 5–6 service terpisah | **1 binary tunggal (`systemd`)** |
 | **Database** | MongoDB | **SQLite WAL + connection pool + index** |
 | **Instalasi** | Node.js, npm, MongoDB, Python, pip | **Copy 1 file binary & jalankan** |
 | **Kompatibilitas NBI** | Port `7557` | **Kompatibel Port `7557` (+ Basic Auth opsional)** |
 
-> Uji terbaru: **834 ONT** terdaftar (705 online) — RSS proses **~32 MB**, `systemd` MemoryCurrent **~59 MB** (termasuk page cache).
+> Uji terbaru: **790 ONT** terdaftar (~700 aktif/online) — RSS proses **~140 MB**, `systemd` MemoryCurrent **~160–230 MB** (termasuk page cache, bervariasi mengikuti beban).
 
 ---
 
 <a id="preview-tampilan"></a>
 ## 📸 Preview Tampilan
 
-Tampilan **sidebar + topbar**, mode **Dark / Light (aksen coffee)**, responsif mobile, URL persistent, dan *live auto-refresh* 15 detik.
+Tampilan **sidebar + topbar**, mode **Dark / Light (aksen coffee)**, responsif mobile (topbar otomatis menjadi 2 baris di layar ≤640px), URL persistent, dan *live auto-refresh* 15 detik. Semua screenshot di bawah memakai data yang sudah disamarkan (IP, kredensial, serial/PPPoE, dan MAC).
 
-### 1. Dashboard — Ringkasan Jaringan & Sebaran Redaman Optik
-Menampilkan total perangkat, online/offline, redaman kritis, antrean task, distribusi vendor, serta sebaran kualitas sinyal RX (Optimal / Baik / Waspada / Kritis) dengan ambang yang bisa diatur di Pengaturan.
+### 1. Dashboard — Ringkasan Jaringan, Kesehatan Operasional & Sebaran Redaman Optik
+Menampilkan **790 perangkat** terdaftar, status aktif/offline/stale, redaman kritis, antrean task, kesehatan operasional (session CWMP, task pending/berjalan, riwayat task maks. 500), distribusi vendor, serta sebaran kualitas sinyal RX (Optimal / Baik / Waspada / Kritis) dengan ambang yang bisa diatur di Pengaturan.
 
 ![Dashboard](docs/screenshots/01-dashboard-masked.png)
 
@@ -101,8 +102,8 @@ Daftar perangkat dengan pagination server-side (25/50/100 per halaman), filter s
 
 ![Perangkat ONT](docs/screenshots/02-devices-masked.png)
 
-### 3. Detail Perangkat — 8 Tab Live CRUD
-Tab: **Summary, WAN, WLAN, LAN, User, Diagnostik, Semua parameter, Tasks**. Tab `Summary` menampilkan identitas ONT, RX/TX optik, suhu, client WiFi per band (2.4 GHz / 5 GHz), uptime/PON mode, PPPoE, VLAN, tags, dan link Web GUI modem.
+### 3. Detail Perangkat — 10 Tab Live CRUD
+Tab: **Summary, WAN, WLAN, LAN, User, Diagnostik, Attributes, Semua parameter, Tasks, Riwayat CWMP**. Tab `Summary` menampilkan identitas ONT, RX/TX optik, suhu, client WiFi per band (2.4 GHz / 5 GHz), uptime/PON mode, PPPoE, VLAN, tags, dan link Web GUI modem.
 
 ![Detail Summary](docs/screenshots/03-detail-summary-masked.png)
 
@@ -111,15 +112,38 @@ Tabel WAN lengkap dengan edit inline, hapus slot WAN, **Tambah WAN**, serta sect
 
 ![Detail WAN & Port Forwarding](docs/screenshots/04-detail-wan-masked.png)
 
-### 5. Pengaturan — Ambang Redaman Optik Manual
-Batas **Optimal**, **Baik**, dan **Kritis** (dBm) dapat diubah manual. Nilai ini dipakai dashboard, filter Redaman kritis, meter RX daftar perangkat, dan klasifikasi RX di detail perangkat.
+### 5. Pengaturan — Operasional & Ambang Redaman Optik
+Tab **Operasional** menggabungkan refresh otomatis, Periodic Inform, kredensial Connection Request global (disamarkan), dan batas **Optimal / Baik / Kritis** (dBm). Nilai ambang dipakai dashboard, filter Redaman kritis, meter RX daftar perangkat, dan klasifikasi RX di detail perangkat.
 
-![Settings Ambang Redaman](docs/screenshots/05-settings-optical-masked.png)
+![Settings Operasional & Ambang Redaman](docs/screenshots/05-settings-optical-masked.png)
 
 ### 6. Pengaturan — Autentikasi NBI & CWMP
-Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069 (`:7547`) beserta kredensialnya.
+Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069 (`:7547`) beserta kredensialnya (disamarkan), plus rate limit request CWMP per device.
 
 ![Settings Autentikasi NBI & CWMP](docs/screenshots/06-settings-security-masked.png)
+
+### 7. Sumber Daya — Resource Aplikasi & Server Real-time
+Halaman `/resources` menampilkan CPU server vs CPU aplikasi Rust-ACS pada skala yang sama (porsi total kapasitas server), detail core (`≈ x core dari N core`), RAM/swap, load average, disk & SQLite, I/O proses, thread/FD, serta throughput jaringan dengan grafik riwayat ±5 menit.
+
+![Penggunaan Resource](docs/screenshots/07-resources-masked.png)
+
+### 8. Tampilan Mobile — Topbar 2 Baris
+Di layar ≤640px, topbar dipecah menjadi dua baris: judul halaman + tombol menu di atas, lalu tombol aksi (bahasa, auto-refresh, tema, badge user dengan ellipsis, logout) di baris kedua sehingga tidak berhimpitan.
+
+![Tampilan Mobile](docs/screenshots/08-mobile-dashboard-masked.png)
+
+---
+
+<a id="panduan-penggunaan"></a>
+## 🧭 Panduan Penggunaan
+
+1. **Login** — buka `http://<IP-SERVER>:15100` (atau `/login`). Login admin default `admin` / `admin123`; segera ganti password di **Pengaturan → Akun & Role** sebelum diekspos ke publik.
+2. **Dashboard** (`/dashboard`) — ringkasan total perangkat, perangkat aktif/offline/stale, redaman kritis, antrean task, kesehatan operasional, distribusi vendor, dan daftar perangkat perlu perhatian. Kartu **Selesai / gagal** menampilkan riwayat task final; maksimal **500 riwayat terbaru** disimpan (prune otomatis), jadi `500 / 0` dengan keterangan “riwayat maks. 500” adalah batas riwayat, bukan kegagalan.
+3. **Sumber Daya** (`/resources`) — pantau CPU, RAM/swap, load average, disk, SQLite, I/O proses, thread/FD, dan throughput jaringan server secara real-time. **CPU aplikasi** ditampilkan pada skala yang sama dengan CPU server (porsi total kapasitas; contoh `1.05 core dari 8 core`) dan detail **CPU per core** tersedia di panel proses. Data juga tersedia via `GET /api/resources` dan metrik Prometheus di `/metrics`.
+4. **Perangkat** (`/devices`) — cari/filter/urutkan perangkat, lalu buka **Detail** untuk mengelola WAN, WLAN, LAN, User, Diagnostik, Attributes, parameter, task, dan riwayat CWMP. Aksi cepat: Summon, Refresh Parameters, Full scan, Firmware, Reboot, Factory reset.
+5. **Faults** (`/faults`) & **ACS** (`/acs`) — lihat riwayat fault dan kelola preset, provision, virtual parameter, file firmware, serta antrean task.
+6. **Pengaturan** (`/settings`) — tab **Operasional** (refresh, Periodic Inform, ambang optik, zona waktu), **Identitas** (brand/logo), **Keamanan** (auth NBI/CWMP & rate limit), **Akun & Role**, **Massal**, dan **Vendor**.
+7. **Mobile** — di layar ≤640px sidebar menjadi drawer dan topbar menjadi 2 baris; badge user akan terpotong rapi dengan ellipsis (`…`) bila nama terlalu panjang.
 
 ---
 
@@ -154,7 +178,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 <a id="fitur-dashboard-ui"></a>
 ### 3. Dashboard & UI Modern
 - Layout **sidebar + topbar**, **Dark / Light Mode** (light mode aksen coffee), mobile drawer.
-- **URL persistent**: `/dashboard`, `/devices`, `/devices/<id>?tab=wan`, `/faults`, `/acs?tab=tasks`, `/settings`, `/import`, `/profiles`; refresh tetap di halaman yang sama, Back/Forward browser berfungsi.
+- **URL persistent**: `/dashboard`, `/devices`, `/devices/<id>?tab=wan`, `/faults`, `/acs?tab=tasks`, `/resources`, `/settings`, `/import`, `/profiles`; refresh tetap di halaman yang sama, Back/Forward browser berfungsi.
 - **Dua bahasa antarmuka**: Indonesia dan English, dapat diganti lewat tombol bahasa (ikon globe) di topbar maupun halaman login; pilihan tersimpan di browser.
 - **Halaman login `/login`** penuh (tanpa dashboard di belakang), redirect kembali ke halaman tujuan setelah login.
 - **Pagination server-side** untuk Perangkat, Tasks, Faults, dan parameter device.
@@ -170,6 +194,7 @@ Aktifkan/nonaktifkan **Basic Auth** untuk GenieACS NBI (`:7557`) dan CWMP/TR-069
 - **Firmware dari UI**: upload file ke storage ACS, pilih file lokal saat *Push Firmware* (atau URL manual), dan tombol Push dari tab Files.
 - **Task control**: batalkan task, bersihkan pending per device, filter status task + jumlahnya, tampilkan attempts/last_error.
 - **Dashboard health operasional** (session CWMP, task per status, device aktif/stale/offline, uptime) dan setting **rate limit CWMP per device/menit** di Pengaturan → Keamanan.
+- **Resource usage aplikasi & server** di `/resources`: CPU, RAM/swap, load average, disk, database SQLite, I/O proses Rust-ACS, thread/FD, dan throughput jaringan dengan grafik riwayat 5 menit; tersedia juga via `GET /api/resources` dan metrik Prometheus di `/metrics`.
 - **Faults**: filter berdasarkan kode fault dan Device ID, plus link langsung ke detail perangkat.
 
 <a id="fitur-pengaturan"></a>
@@ -408,6 +433,7 @@ curl -u acs:acs123 -X PUT "http://<IP-SERVER>:7557/files/firmware.bin" --data-bi
 | `/devices/<device-id>?tab=wan` | Detail perangkat + tab aktif |
 | `/faults` | Riwayat fault |
 | `/acs?tab=tasks` | ACS Engine |
+| `/resources` | Penggunaan resource aplikasi & server |
 | `/settings` | Pengaturan |
 | `/import` | Import GenieACS |
 | `/profiles` | Profil Vendor |

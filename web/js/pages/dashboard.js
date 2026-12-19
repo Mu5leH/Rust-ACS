@@ -28,6 +28,7 @@ export async function renderDashboard(view) {
   const failedTasks = Number(healthTasks.failed ?? 0);
   const cancelledTasks = Number(healthTasks.cancelled ?? 0);
   const doneTasks = Number(healthTasks.done ?? 0);
+  const taskHistoryCapped = doneTasks + failedTasks + cancelledTasks >= 500;
   const pendingDevices = Number(healthDevices.pending_tasks ?? 0);
   const sessionsActive = Number(health.sessions_active ?? 0);
   const uptimeSeconds = Number(health.uptime_seconds ?? 0);
@@ -174,7 +175,7 @@ export async function renderDashboard(view) {
             <div class="ops-card">
               <span>${t('Selesai / gagal')}</span>
               <strong>${esc(doneTasks)} / ${esc(failedTasks)}</strong>
-              <small>${t('Dibatalkan: {count}', { count: cancelledTasks })}</small>
+              <small>${t('Dibatalkan: {count}', { count: cancelledTasks })}${taskHistoryCapped ? ` · ${t('riwayat maks. 500')}` : ''}</small>
             </div>
             <div class="ops-card">
               <span>${t('Perangkat aktif')}</span>

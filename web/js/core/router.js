@@ -5,7 +5,7 @@ const SORTS = new Set(['pppoe_asc', 'serial_asc', 'online_first', 'rx_worst', 'i
 const LIMITS = new Set([25, 50, 100]);
 const DETAIL_TABS = new Set(['summary', 'wan', 'wlan', 'lan', 'user', 'diag', 'params', 'tasks']);
 const ACS_TABS = new Set(['vparams', 'provisions', 'presets', 'files', 'tasks']);
-const SIMPLE_PAGES = new Set(['dashboard', 'devices', 'faults', 'acs', 'settings', 'import', 'profiles']);
+const SIMPLE_PAGES = new Set(['dashboard', 'devices', 'faults', 'acs', 'resources', 'settings', 'import', 'profiles']);
 
 function parsePositiveInt(raw, fallback = 1) {
   const value = parseInt(raw || '', 10);

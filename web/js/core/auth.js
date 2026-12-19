@@ -55,10 +55,17 @@ function applySessionUi(result) {
       const name = state.auth.display_name && state.auth.display_name !== state.auth.user
         ? `${state.auth.display_name} (${state.auth.user})`
         : state.auth.user;
-      badge.textContent = `${name} · ${roleLabel(state.auth.role)}`;
+      const text = `${name} · ${roleLabel(state.auth.role)}`;
+      badge.textContent = '';
+      const label = document.createElement('span');
+      label.className = 'pill-label';
+      label.textContent = text;
+      badge.appendChild(label);
+      badge.title = text;
       badge.hidden = false;
     } else {
       badge.textContent = '';
+      badge.removeAttribute('title');
       badge.hidden = true;
     }
   }

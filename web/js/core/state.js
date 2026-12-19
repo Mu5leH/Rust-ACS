@@ -75,6 +75,7 @@ export const pageTitles = {
   devices: t('Perangkat ONT'),
   detail: t('Detail Perangkat ONT'),
   acs: 'GenieACS Engine',
+  resources: t('Penggunaan resource'),
   faults: 'Faults',
   settings: t('Pengaturan'),
   import: t('Impor GenieACS'),

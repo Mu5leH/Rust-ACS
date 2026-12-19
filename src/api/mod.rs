@@ -38,6 +38,7 @@ pub struct ApiState {
     pub login_limits: Arc<Mutex<HashMap<String, LoginAttempt>>>,
     pub sessions: Arc<Mutex<HashMap<String, cwmp::CwmpSession>>>,
     pub started_at: Instant,
+    pub resources: crate::resources::ResourceMonitor,
 }
 
 const LOGIN_MAX_FAILURES: u32 = 5;
@@ -211,6 +212,7 @@ pub fn admin_router(state: ApiState) -> Router {
         .unwrap_or(128 * 1024 * 1024);
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/resources", get(get_resources))
         .route("/metrics", get(metrics))
         .route("/api/auth/me", get(auth_me))
         .route("/api/auth/login", post(auth_login))
@@ -448,6 +450,131 @@ async fn metrics(State(st): State<ApiState>) -> impl IntoResponse {
             ));
             out.push_str("# TYPE rust_acs_uptime_seconds gauge\n");
             out.push_str(&format!("rust_acs_uptime_seconds {}\n", uptime_seconds));
+
+            let resources = st.resources.latest_or_sample();
+            let resource_gauges: [(&str, &str, f64); 22] = [
+                (
+                    "system_cpu_percent",
+                    "Server-wide CPU usage percentage",
+                    resources.server.cpu_percent,
+                ),
+                (
+                    "system_cpu_cores",
+                    "Number of CPU cores",
+                    resources.server.cpu_cores as f64,
+                ),
+                (
+                    "system_load1",
+                    "1-minute load average",
+                    resources.server.load_average[0],
+                ),
+                (
+                    "system_load5",
+                    "5-minute load average",
+                    resources.server.load_average[1],
+                ),
+                (
+                    "system_load15",
+                    "15-minute load average",
+                    resources.server.load_average[2],
+                ),
+                (
+                    "system_memory_total_bytes",
+                    "Total system memory in bytes",
+                    resources.server.memory_total_bytes as f64,
+                ),
+                (
+                    "system_memory_used_bytes",
+                    "Used system memory in bytes",
+                    resources.server.memory_used_bytes as f64,
+                ),
+                (
+                    "system_memory_percent",
+                    "System memory usage percentage",
+                    resources.server.memory_percent,
+                ),
+                (
+                    "system_swap_used_bytes",
+                    "Used swap in bytes",
+                    resources.server.swap_used_bytes as f64,
+                ),
+                (
+                    "system_uptime_seconds",
+                    "Server uptime in seconds",
+                    resources.server.uptime_seconds as f64,
+                ),
+                (
+                    "process_cpu_percent",
+                    "Rust-ACS process CPU usage as percentage of total server CPU capacity",
+                    resources.app.cpu_percent,
+                ),
+                (
+                    "process_cpu_per_core_percent",
+                    "Rust-ACS process CPU usage relative to one CPU core (can exceed 100)",
+                    resources.app.cpu_per_core_percent,
+                ),
+                (
+                    "process_resident_memory_bytes",
+                    "Rust-ACS process resident memory in bytes",
+                    resources.app.memory_rss_bytes as f64,
+                ),
+                (
+                    "process_virtual_memory_bytes",
+                    "Rust-ACS process virtual memory in bytes",
+                    resources.app.memory_virtual_bytes as f64,
+                ),
+                (
+                    "process_threads",
+                    "Rust-ACS process thread count",
+                    resources.app.threads as f64,
+                ),
+                (
+                    "process_open_fds",
+                    "Rust-ACS process open file descriptors",
+                    resources.app.open_fds as f64,
+                ),
+                (
+                    "process_io_read_bytes",
+                    "Rust-ACS process bytes read",
+                    resources.app.io_read_bytes as f64,
+                ),
+                (
+                    "process_io_write_bytes",
+                    "Rust-ACS process bytes written",
+                    resources.app.io_write_bytes as f64,
+                ),
+                (
+                    "disk_used_bytes",
+                    "Used disk space in bytes on the database filesystem",
+                    resources.disk.used_bytes as f64,
+                ),
+                (
+                    "disk_total_bytes",
+                    "Total disk space in bytes on the database filesystem",
+                    resources.disk.total_bytes as f64,
+                ),
+                (
+                    "database_size_bytes",
+                    "SQLite database size including WAL in bytes",
+                    resources.database.total_size_bytes as f64,
+                ),
+                (
+                    "network_receive_bytes_total",
+                    "Total bytes received on non-loopback interfaces",
+                    resources.network.rx_bytes as f64,
+                ),
+            ];
+            for (name, help, value) in resource_gauges {
+                out.push_str(&format!("# HELP rust_acs_{} {}\n", name, help));
+                out.push_str(&format!("# TYPE rust_acs_{} gauge\n", name));
+                out.push_str(&format!("rust_acs_{} {}\n", name, value));
+            }
+            out.push_str("# HELP rust_acs_network_transmit_bytes_total Total bytes transmitted on non-loopback interfaces\n");
+            out.push_str("# TYPE rust_acs_network_transmit_bytes_total gauge\n");
+            out.push_str(&format!(
+                "rust_acs_network_transmit_bytes_total {}\n",
+                resources.network.tx_bytes
+            ));
             (
                 [(
                     header::CONTENT_TYPE,
@@ -462,6 +589,17 @@ async fn metrics(State(st): State<ApiState>) -> impl IntoResponse {
             format!("# error: {}\n", e),
         )
             .into_response(),
+    }
+}
+
+async fn get_resources(State(st): State<ApiState>) -> impl IntoResponse {
+    let monitor = st.resources.clone();
+    match tokio::task::spawn_blocking(move || monitor.report()).await {
+        Ok(report) => (StatusCode::OK, Json(serde_json::to_value(report).unwrap())),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("resource monitor error: {err}") })),
+        ),
     }
 }
 

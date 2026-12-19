@@ -58,7 +58,7 @@ export function startAutoPoll() {
     autoPollTimer = setTimeout(tick, state.autoPollMs);
     if (!state.autoPollOn) return;
     if (state.page === 'devices' && state.selectedDeviceIds.size > 0) return;
-    if (state.page === 'dashboard' || state.page === 'devices') await refresh();
+    if (state.page === 'dashboard' || state.page === 'devices' || state.page === 'resources') await refresh();
   };
 
   autoPollTimer = setTimeout(tick, state.autoPollMs);
