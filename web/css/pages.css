@@ -1512,6 +1512,86 @@
   justify-content: flex-end;
 }
 
+/* Laptop/desktop: fit all device columns (termasuk Aksi) tanpa scroll horizontal.
+   Sebelumnya table memakai width: max-content + nowrap sehingga kolom Suhu/Aksi
+   terdorong keluar layar dan pengguna harus zoom out. */
+@media (min-width: 761px) {
+  .devices-page .filter-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-bottom: 2px;
+  }
+
+  .page .panel .device-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  .page .panel .device-table th,
+  .page .panel .device-table td {
+    padding: 10px 8px;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .page .panel .device-table th {
+    white-space: nowrap;
+    font-size: 10px;
+    letter-spacing: 0.03em;
+  }
+
+  .page .panel .device-table th:nth-child(1) { width: 4%; }
+  .page .panel .device-table th:nth-child(2) { width: 20%; }
+  .page .panel .device-table th:nth-child(3) { width: 14%; }
+  .page .panel .device-table th:nth-child(4) { width: 16%; }
+  .page .panel .device-table th:nth-child(5) { width: 12%; }
+  .page .panel .device-table th:nth-child(6) { width: 11%; }
+  .page .panel .device-table th:nth-child(7) { width: 7%; }
+  .page .panel .device-table th:nth-child(8) { width: 16%; }
+
+  .page .panel .device-table th:nth-child(1),
+  .page .panel .device-table td:nth-child(1) {
+    padding-left: 8px;
+    padding-right: 4px;
+  }
+
+  .page .panel .device-table td:nth-child(7) {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .page .panel .device-table .device-cell > * {
+    max-width: 100%;
+  }
+
+  .page .panel .device-table .rx-meter {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .page .panel .device-table .rx-top {
+    font-size: 11px;
+  }
+
+  .page .panel .device-table .cell-actions {
+    padding-left: 6px;
+    padding-right: 8px;
+  }
+
+  .page .panel .device-table .cell-actions .row-actions {
+    flex-wrap: wrap;
+    gap: 2px;
+    justify-content: flex-end;
+  }
+
+  .page .panel .device-table .cell-actions .btn-sm {
+    padding: 5px 4px;
+  }
+}
+
 /* Pagination */
 
 .pagination-bar {
