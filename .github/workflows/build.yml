@@ -1,6 +1,8 @@
 name: Build arm64
 on:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
@@ -10,9 +12,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
       - run: |
-          mkdir out
-          find target/release -maxdepth 1 -type f -executable ! -name '*.so' -exec cp {} out/ \;
-      - uses: actions/upload-artifact@v4
+          BIN=$(find target/release -maxdepth 1 -type f -executable ! -name '*.so' | head -1)
+          echo "Binary: $BIN"
+          cp "$BIN" rust-acs-linux-aarch64
+      - uses: softprops/action-gh-release@v2
         with:
-          name: rust-acs-arm64
-          path: out/
+          tag_name: build-latest
+          name: Build terbaru
+          files: rust-acs-linux-aarch64
