@@ -950,13 +950,16 @@ fn extract_sid(headers: &HeaderMap) -> Option<String> {
     None
 }
 
+// NOTE: Keep the CWMP session cookie minimal (`Path=/` only). Some CPEs such as
+// FiberHome HG6243C abort the CWMP session right after InformResponse when the
+// Set-Cookie header contains extra attributes like `HttpOnly; SameSite=Lax`.
 fn soap_response_opt(xml_body: String, sid: Option<&str>) -> axum::response::Response {
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, "text/xml; charset=utf-8".parse().unwrap());
     if let Some(sid) = sid.filter(|s| !s.is_empty()) {
         headers.insert(
             header::SET_COOKIE,
-            format!("RUST_ACS_SID={}; Path=/; HttpOnly; SameSite=Lax", sid)
+            format!("RUST_ACS_SID={}; Path=/", sid)
                 .parse()
                 .unwrap(),
         );
@@ -969,7 +972,7 @@ fn soap_response(xml_body: String, sid: &str) -> impl IntoResponse {
     headers.insert(header::CONTENT_TYPE, "text/xml; charset=utf-8".parse().unwrap());
     headers.insert(
         header::SET_COOKIE,
-        format!("RUST_ACS_SID={}; Path=/; HttpOnly; SameSite=Lax", sid)
+        format!("RUST_ACS_SID={}; Path=/", sid)
             .parse()
             .unwrap(),
     );
