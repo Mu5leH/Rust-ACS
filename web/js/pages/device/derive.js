@@ -8,6 +8,7 @@ const WAN_VLAN_KEYS = [
   'X_FH_VLAN',
   'X_CT-COM_VlanID',
   'X_ALU_COM_VlanID',
+  'X_TDTC_VLAN',
   'VLANID',
   'VLANIDMark',
 ];
@@ -59,7 +60,9 @@ function scoreWan(wan) {
   if (String(leaves.ConnectionStatus || '').toLowerCase() === 'connected') score += 50;
   if (isEnabled(leaves.Enable)) score += 20;
 
-  const serviceText = [leaves['X_ZTE-COM_ServiceList'], leaves['X_CMCC_ServiceList'], leaves.Name]
+  const serviceLeaf = Object.entries(leaves)
+    .find(([key]) => /servicelist$/i.test(key));
+  const serviceText = [serviceLeaf?.[1], leaves['X_ZTE-COM_ServiceList'], leaves['X_CMCC_ServiceList'], leaves['X_HW_SERVICELIST'], leaves['X_FH_ServiceList'], leaves['X_CT-COM_ServiceList'], leaves['X_TDTC_ServiceList'], leaves.Name]
     .filter(Boolean)
     .join(' ')
     .toUpperCase();

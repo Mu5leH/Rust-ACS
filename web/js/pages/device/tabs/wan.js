@@ -8,18 +8,133 @@ import {
   pickLeaf,
 } from '../derive.js';
 
-const WAN_SLOTS = [1, 2, 3, 4];
-const WLAN_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8];
+const DEFAULT_WAN_MODES = {
+  WANPPPConnection: ['IP_Routed', 'PPPoE_Routed', 'PPPoE_Bridged', 'IP_Bridged'],
+  WANIPConnection: ['IP_Routed', 'PPPoE_Routed', 'PPPoE_Bridged', 'IP_Bridged'],
+};
+
+function collectWanModes(params) {
+  const modes = { WANPPPConnection: [], WANIPConnection: [] };
+  params.forEach((param) => {
+    if (!param.path.endsWith('.PossibleConnectionTypes')) return;
+    const match = param.path.match(
+      /^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+\.(WANPPPConnection|WANIPConnection)\.\d+\.PossibleConnectionTypes$/,
+    );
+    if (!match) return;
+    const slotType = match[1];
+    String(param.value ?? '')
+      .split(/[,;\s]+/)
+      .map((token) => token.trim())
+      .filter((token) => Boolean(token) && /routed|bridged/i.test(token))
+      .forEach((token) => {
+        if (!modes[slotType].some((item) => item.toLowerCase() === token.toLowerCase())) {
+          modes[slotType].push(token);
+        }
+      });
+  });
+  const result = {};
+  Object.keys(DEFAULT_WAN_MODES).forEach((slotType) => {
+    result[slotType] = modes[slotType].length ? modes[slotType] : [...DEFAULT_WAN_MODES[slotType]];
+  });
+  return result;
+}
+
+function wanModeLabel(mode) {
+  if (mode === 'IP_Routed') return t('IP_Routed (PPPoE/Route standar)');
+  if (mode === 'PPPoE_Routed') return t('PPPoE_Routed (FiberHome)');
+  if (mode === 'PPPoE_Bridged') return t('PPPoE_Bridged (Bridge PPP)');
+  if (mode === 'IP_Bridged') return t('IP_Bridged (Bridge IP)');
+  return mode;
+}
+
+function collectBindOptions(params) {
+  const lanRoots = new Map();
+  const wlanRoots = new Map();
+  const ssidNames = new Map();
+  const pickRoot = (map, idx, root) => {
+    // Prefer root yang benar-benar ada di parameter perangkat; utamakan LANDevice.1.
+    const prev = map.get(idx);
+    if (!prev || (root.endsWith('LANDevice.1') && !prev.endsWith('LANDevice.1'))) {
+      map.set(idx, root);
+    }
+  };
+
+  params.forEach((param) => {
+    const path = param.path || '';
+    const lanMatch = path.match(/^(InternetGatewayDevice\.(?:LANDevice\.1|LANInterfaces))\.LANEthernetInterfaceConfig\.(\d+)\./);
+    if (lanMatch) {
+      pickRoot(lanRoots, parseInt(lanMatch[2], 10), lanMatch[1]);
+    }
+    const wlanMatch = path.match(/^(InternetGatewayDevice\.(?:LANDevice\.1|LANInterfaces))\.WLANConfiguration\.(\d+)\.(.+)$/);
+    if (wlanMatch) {
+      const idx = parseInt(wlanMatch[2], 10);
+      pickRoot(wlanRoots, idx, wlanMatch[1]);
+      if (wlanMatch[3] === 'SSID') {
+        ssidNames.set(`${wlanMatch[1]}.WLANConfiguration.${idx}`, param.value);
+      }
+    }
+    // Huawei tidak selalu mengekspos LANEthernetInterfaceConfig; binding per-port
+    // tersedia di X_HW_LANBIND.LanNEnable / SSIDNEnable.
+    const hwLan = path.match(/\.X_HW_LANBIND\.Lan(\d+)Enable$/);
+    if (hwLan) {
+      const idx = parseInt(hwLan[1], 10);
+      if (!lanRoots.has(idx)) lanRoots.set(idx, 'InternetGatewayDevice.LANDevice.1');
+    }
+    const hwSsid = path.match(/\.X_HW_LANBIND\.SSID(\d+)Enable$/);
+    if (hwSsid) {
+      const idx = parseInt(hwSsid[1], 10);
+      if (!wlanRoots.has(idx)) wlanRoots.set(idx, 'InternetGatewayDevice.LANDevice.1');
+    }
+  });
+
+  const lans = [...lanRoots.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([idx, root]) => ({
+      idx,
+      label: `LAN ${idx}`,
+      value: `${root}.LANEthernetInterfaceConfig.${idx}`,
+    }));
+  const wlans = [...wlanRoots.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([idx, root]) => {
+      const ssid = ssidNames.get(`${root}.WLANConfiguration.${idx}`) || '';
+      return {
+        idx,
+        label: ssid ? `SSID ${idx} · ${ssid}` : `SSID ${idx}`,
+        value: `${root}.WLANConfiguration.${idx}`,
+      };
+    });
+  return { lans, wlans };
+}
+
+function huaweiBindSummary(wan) {
+  const enabled = [];
+  Object.entries(wan.leaves).forEach(([key, value]) => {
+    const raw = String(value ?? '').trim().toLowerCase();
+    if (!['1', 'true', 'yes'].includes(raw)) return;
+    const lan = key.match(/^X_HW_LANBIND\.Lan(\d+)Enable$/);
+    if (lan) enabled.push(`LAN ${lan[1]}`);
+    const ssid = key.match(/^X_HW_LANBIND\.SSID(\d+)Enable$/);
+    if (ssid) enabled.push(`SSID ${ssid[1]}`);
+  });
+  return enabled.join(', ');
+}
 
 export function renderWanTab({ device, params, editCell, tasks = [] }) {
   const wans = collectWanSlots(params);
   const portMappings = collectPortMappings(params);
+  const { lans: lanOptions, wlans: wlanOptions } = collectBindOptions(params);
+  const wanModes = collectWanModes(params);
+  const defaultModeOptions = wanModes.WANPPPConnection
+    .map((mode) => `<option value="${esc(mode)}">${esc(wanModeLabel(mode))}</option>`)
+    .join('');
 
   const wanService = (wan) => {
-    for (const key of ['X_CMCC_ServiceList', 'X_ZTE-COM_ServiceList', 'X_HW_SERVICELIST', 'X_FH_ServiceList', 'X_CT-COM_ServiceList', 'Name']) {
+    for (const key of ['X_CMCC_ServiceList', 'X_ZTE-COM_ServiceList', 'X_HW_SERVICELIST', 'X_FH_ServiceList', 'X_CT-COM_ServiceList', 'X_TDTC_ServiceList', 'Name']) {
       if (wan.leaves[key]) return String(wan.leaves[key]);
     }
-    return '';
+    const dynamicKey = Object.keys(wan.leaves).find((key) => /servicelist$/i.test(key));
+    return dynamicKey ? String(wan.leaves[dynamicKey]) : '';
   };
   const wanRank = (wan) => {
     const svc = wanService(wan).toUpperCase();
@@ -36,35 +151,45 @@ export function renderWanTab({ device, params, editCell, tasks = [] }) {
   const sortedWans = [...wans].sort((a, b) => wanRank(b) - wanRank(a) || a.base.localeCompare(b.base));
 
   const bindCheckboxes = [
-    ...WAN_SLOTS.map((n) => `
+    ...lanOptions.map((opt) => `
       <label class="checkbox-row">
-        <input type="checkbox" class="aw-bind" value="InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.${n}">
-        LAN ${n}
+        <input type="checkbox" class="aw-bind" value="${esc(opt.value)}">
+        ${esc(opt.label)}
       </label>`),
-    ...WLAN_SLOTS.map((n) => `
+    ...wlanOptions.map((opt) => `
       <label class="checkbox-row">
-        <input type="checkbox" class="aw-bind" value="InternetGatewayDevice.LANDevice.1.WLANConfiguration.${n}">
-        SSID ${n}
+        <input type="checkbox" class="aw-bind" value="${esc(opt.value)}">
+        ${esc(opt.label)}
       </label>`),
   ].join('');
 
   const rows = wans.map((wan) => {
-    const [svcKey, svcValue] = pickLeaf(wan, [
+    let [svcKey, svcValue] = pickLeaf(wan, [
       'X_CMCC_ServiceList', 'X_ZTE-COM_ServiceList', 'X_HW_SERVICELIST',
-      'X_FH_ServiceList', 'X_CT-COM_ServiceList', 'Name',
+      'X_FH_ServiceList', 'X_CT-COM_ServiceList', 'X_TDTC_ServiceList', 'Name',
     ]);
+    if (wan.leaves[svcKey] === undefined) {
+      const dynamicSvcKey = Object.keys(wan.leaves).find((key) => /servicelist$/i.test(key));
+      if (dynamicSvcKey) {
+        svcKey = dynamicSvcKey;
+        svcValue = wan.leaves[dynamicSvcKey];
+      }
+    }
     const [vlanKey, vlanValue] = pickLeaf(wan, [
       'X_CMCC_VLANIDMark', 'X_ZTE-COM_VLANID', 'X_ZTE-COM_VlanID', 'X_HW_VLAN',
-      'X_FH_VLAN', 'X_CT-COM_VlanID', 'X_ALU_COM_VlanID', 'VLANID',
+      'X_FH_VLAN', 'X_CT-COM_VlanID', 'X_ALU_COM_VlanID', 'X_TDTC_VLAN', 'VLANID',
     ]);
     const [dhcpKey, dhcpValue] = pickLeaf(wan, [
-      'X_CT-COM_LanInterface-DHCPEnable', 'X_ZTE-COM_LanInterface-DHCPEnable',
-      'X_CMCC_LanInterface-DHCPEnable', 'X_HW_DHCPEnable', 'X_FH_DHCPEnable',
+      'X_CT-COM_LanInterface-DHCPEnable', 'X_TDTC_LanInterface-DHCPEnable',
+      'X_ZTE-COM_LanInterface-DHCPEnable', 'X_CMCC_LanInterface-DHCPEnable',
+      'X_HW_DHCPEnable', 'X_FH_DHCPEnable',
     ]);
     const [bindKey, bindValue] = pickLeaf(wan, [
       'X_CMCC_LanInterface', 'X_ZTE-COM_LanInterface', 'X_HW_LanInterface',
-      'X_FH_LanInterface', 'X_CT-COM_LanInterface',
+      'X_FH_LanInterface', 'X_CT-COM_LanInterface', 'X_TDTC_LanInterfaceBind',
+      'X_TDTC_LanInterface',
     ]);
+    const hwBindSummary = bindValue ? '' : huaweiBindSummary(wan);
 
     const shortSlot = wan.base.replace('InternetGatewayDevice.WANDevice.1.', '');
     const status = wan.leaves.ConnectionStatus || '-';
@@ -98,7 +223,9 @@ export function renderWanTab({ device, params, editCell, tasks = [] }) {
         <td>${isPpp ? editCell(wan.base + '.Password', wan.leaves.Password ? '••••••' : '') : '-'}</td>
         <td class="mono">${esc(wan.leaves.ExternalIPAddress || '-')}</td>
         <td class="mono">${esc(wan.leaves.MACAddress || '-')}</td>
-        <td>${editCell(wan.base + '.' + bindKey, bindValue)}</td>
+        <td>${bindValue
+          ? editCell(wan.base + '.' + bindKey, bindValue)
+          : (hwBindSummary ? `<span class="mono">${esc(hwBindSummary)}</span>` : '-')}</td>
       </tr>`;
   }).join('');
 
@@ -216,27 +343,23 @@ export function renderWanTab({ device, params, editCell, tasks = [] }) {
       <div class="form-grid gap-bottom">
         <div class="field">
           <label for="aw_slot_type">${t('Tipe slot WAN')}</label>
-          <select id="aw_slot_type">
+          <select id="aw_slot_type" data-change="sync-wan-modes" data-wan-modes="${esc(JSON.stringify(wanModes))}">
             <option value="WANPPPConnection">${t('WANPPPConnection (PPP)')}</option>
             <option value="WANIPConnection">${t('WANIPConnection (IP)')}</option>
           </select>
         </div>
         <div class="field">
           <label for="aw_mode">${t('Connection Mode')}</label>
-          <select id="aw_mode">
-            <option value="IP_Routed">${t('IP_Routed (PPPoE/Route standar)')}</option>
-            <option value="PPPoE_Routed">${t('PPPoE_Routed (FiberHome)')}</option>
-            <option value="PPPoE_Bridged">${t('PPPoE_Bridged (Bridge PPP)')}</option>
-            <option value="IP_Bridged">${t('IP_Bridged (Bridge IP)')}</option>
-          </select>
+          <select id="aw_mode">${defaultModeOptions}</select>
         </div>
         <div class="field">
           <label for="aw_svc">${t('Service List')}</label>
           <select id="aw_svc">
             <option value="INTERNET">INTERNET</option>
-            <option value="TR069,INTERNET">TR069,INTERNET</option>
+            <option value="TR069_INTERNET">TR069_INTERNET</option>
+            <option value="INTERNET_TR069_VOIP">INTERNET_TR069_VOIP</option>
+            <option value="VOIP_INTERNET">VOIP_INTERNET</option>
             <option value="Other">${t('Other')}</option>
-            <option value="VOIP,INTERNET">VOIP,INTERNET</option>
           </select>
         </div>
         <div class="field">
@@ -271,16 +394,12 @@ export function renderWanTab({ device, params, editCell, tasks = [] }) {
             <input type="checkbox" id="aw_create" checked>
             ${t('Kirim RPC AddObject')}
           </label>
-          <label class="checkbox-row">
-            <input type="checkbox" id="aw_f670l">
-            ${t('Khusus ZTE F670L')}
-          </label>
         </div>
       </div>
 
       <div class="field mb-10">
-        <label>${t('Bind LAN & WLAN interface (SSID 5-8 = 5 GHz)')}</label>
-        <div class="bind-group">${bindCheckboxes}</div>
+        <label>${t('Bind LAN & WLAN interface')}</label>
+        <div class="bind-group">${bindCheckboxes || `<span class="muted fs-115">${t('Belum ada antarmuka LAN/WLAN terbaca. Refresh perangkat terlebih dahulu.')}</span>`}</div>
       </div>
 
       <div class="row">

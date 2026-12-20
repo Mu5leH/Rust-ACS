@@ -79,6 +79,75 @@ fn cwmp_rate_key(
     format!("ip:{}", peer_ip)
 }
 
+fn replace_json_placeholders(value: &mut serde_json::Value, from: &str, to: &str) {
+    match value {
+        serde_json::Value::String(text) => {
+            if text.contains(from) {
+                *text = text.replace(from, to);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                replace_json_placeholders(item, from, to);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values_mut() {
+                replace_json_placeholders(item, from, to);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_refresh_paths(payload: &serde_json::Value) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let path = raw.trim();
+        if !path.is_empty() && !paths.iter().any(|p| p == path) {
+            paths.push(path.to_string());
+        }
+    };
+    if let Some(arr) = payload.get("refresh_paths").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(path) = item.as_str() {
+                push(path);
+            }
+        }
+    }
+    if let Some(path) = payload.get("refresh_path").and_then(|v| v.as_str()) {
+        push(path);
+    }
+    paths
+}
+
+fn merge_refresh_paths_into_after_set(payload: &mut serde_json::Value, paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let Some(last) = payload
+        .get_mut("after_set")
+        .and_then(|v| v.as_array_mut())
+        .and_then(|arr| arr.last_mut())
+    else {
+        return;
+    };
+    let Some(obj) = last.as_object_mut() else {
+        return;
+    };
+    let entry = obj
+        .entry("refresh_paths")
+        .or_insert_with(|| serde_json::json!([]));
+    let Some(list) = entry.as_array_mut() else {
+        return;
+    };
+    for path in paths {
+        if !list.iter().any(|v| v.as_str() == Some(path.as_str())) {
+            list.push(serde_json::json!(path));
+        }
+    }
+}
+
 fn cwmp_rate_check(settings: &HashMap<String, String>, key: &str) -> Result<(), u64> {
     let limit = cwmp_rate_limit_per_min(settings);
     if limit == 0 {
@@ -496,6 +565,56 @@ pub fn resolve_wan_user_params(
         }));
     }
     updates
+}
+
+/// Return true when the CPE's cached value already equals the value the ACS is
+/// about to write. Masked/empty cached values (typical for write-only secrets
+/// reported as `****` or blank) are never considered equal, so they are still
+/// provisioned.
+fn provision_value_matches(current: &str, desired: &str, xsd_type: &str) -> bool {
+    if is_masked_or_empty(current) {
+        return false;
+    }
+    let current = current.trim();
+    let desired = desired.trim();
+    if current == desired {
+        return true;
+    }
+    if xsd_type.to_ascii_lowercase().contains("boolean") {
+        let parse = |v: &str| match v.to_ascii_lowercase().as_str() {
+            "1" | "true" => Some(true),
+            "0" | "false" => Some(false),
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (parse(current), parse(desired)) {
+            return a == b;
+        }
+    }
+    false
+}
+
+/// Drop auto-provision updates that would rewrite a value the ONT already has.
+/// Some CPEs (notably ZICG/ZTE F663NV3a) answer SetParameterValues with
+/// `status=1` when asked to rewrite an unchanged web/admin password on every
+/// boot, which previously showed up as recurring `SPV_STATUS_1` faults.
+fn filter_unchanged_provision_params(
+    updates: Vec<serde_json::Value>,
+    current: &HashMap<String, String>,
+) -> Vec<serde_json::Value> {
+    updates
+        .into_iter()
+        .filter(|item| {
+            let Some(name) = item["name"].as_str() else {
+                return false;
+            };
+            let desired = item["value"].as_str().unwrap_or("");
+            let typ = item["type"].as_str().unwrap_or("xsd:string");
+            match current.get(name) {
+                Some(cur) => !provision_value_matches(cur, desired, typ),
+                None => true,
+            }
+        })
+        .collect()
 }
 
 fn event_is_boot(ev: &str) -> bool {
@@ -1606,6 +1725,7 @@ pub async fn cwmp_handler(
                 let su_p = settings.get("bulk_superuser_pass").map(|s| s.trim()).unwrap_or("");
                 if !su_u.is_empty() || !su_p.is_empty() {
                     let su_updates = resolve_superuser_params(&tel.vendor_profile, &all_params, su_u, su_p);
+                    let su_updates = filter_unchanged_provision_params(su_updates, &all_params);
                     if !su_updates.is_empty() {
                         let _ = state.db.enqueue_task(&device_id, "set_params", &serde_json::json!({ "params": su_updates }));
                     }
@@ -1621,6 +1741,7 @@ pub async fn cwmp_handler(
                 let ru_p = settings.get("bulk_user_pass").map(|s| s.trim()).unwrap_or("");
                 if !ru_u.is_empty() || !ru_p.is_empty() {
                     let ru_updates = resolve_regular_user_params(&tel.vendor_profile, &all_params, ru_u, ru_p);
+                    let ru_updates = filter_unchanged_provision_params(ru_updates, &all_params);
                     if !ru_updates.is_empty() {
                         let _ = state.db.enqueue_task(&device_id, "set_params", &serde_json::json!({ "params": ru_updates }));
                     }
@@ -1636,6 +1757,7 @@ pub async fn cwmp_handler(
                 let wu_p = settings.get("bulk_wan_user_pass").map(|s| s.trim()).unwrap_or("");
                 if !wu_u.is_empty() || !wu_p.is_empty() {
                     let wu_updates = resolve_wan_user_params(&tel.vendor_profile, &all_params, wu_u, wu_p);
+                    let wu_updates = filter_unchanged_provision_params(wu_updates, &all_params);
                     if !wu_updates.is_empty() {
                         let _ = state.db.enqueue_task(&device_id, "set_params", &serde_json::json!({ "params": wu_updates }));
                     }
@@ -2262,31 +2384,68 @@ pub async fn cwmp_handler(
                             }
                         }
                     }
-                    // Immediately refresh touched WLAN slot(s) & WAN in the SAME session so UI updates right away!
-                    let pending = state.db.list_tasks(Some(&sess.device_id)).unwrap_or_default();
-                    let has_get = pending.iter().any(|t| t.status == "pending" && t.task_type == "get_params");
-                    if !has_get {
-                        let default_wifi = if sess.data_model == "TR-181" {
-                            "Device.WiFi.".to_string()
-                        } else {
-                            "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.".to_string()
-                        };
-                        if touched_wlan_prefixes.is_empty() {
-                            touched_wlan_prefixes.push(default_wifi);
+                    // after_set tasks (mis. X_ZTE-COM_PortBinding AddObject) harus
+                    // selesai lebih dulu, baru refresh WAN/WLAN dijalankan supaya
+                    // hasil binding sudah terlihat pada refresh pertama.
+                    let mut after_items: Vec<serde_json::Value> = sess
+                        .active_task_payload
+                        .as_ref()
+                        .and_then(|pl| pl.get("after_set"))
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let task_refresh_paths = sess
+                        .active_task_payload
+                        .as_ref()
+                        .map(collect_refresh_paths)
+                        .unwrap_or_default();
+                    if !after_items.is_empty() {
+                        if let Some(last) = after_items.last_mut() {
+                            let mut holder = serde_json::json!({ "after_set": [last.clone()] });
+                            merge_refresh_paths_into_after_set(&mut holder, &task_refresh_paths);
+                            if let Some(merged) = holder["after_set"].as_array().and_then(|a| a.first()) {
+                                *last = merged.clone();
+                            }
                         }
-                        for wp in touched_wlan_prefixes {
-                            let _ = state.db.enqueue_task(
-                                &sess.device_id,
-                                "get_params",
-                                &serde_json::json!({ "paths": [wp] }),
-                            );
+                        for obj in &after_items {
+                            let _ = state.db.enqueue_task(&sess.device_id, "add_object", obj);
                         }
-                        let wan_refresh = if sess.data_model == "TR-181" {
-                            vec!["Device.PPP.".to_string(), "Device.IP.".to_string()]
-                        } else {
-                            vec!["InternetGatewayDevice.WANDevice.1.".to_string()]
-                        };
-                        for rp in wan_refresh {
+                    } else {
+                        // Immediately refresh touched WLAN slot(s) & WAN in the SAME session so UI updates right away!
+                        let pending = state.db.list_tasks(Some(&sess.device_id)).unwrap_or_default();
+                        let has_get = pending.iter().any(|t| t.status == "pending" && t.task_type == "get_params");
+                        let mut refresh_paths: Vec<String> = Vec::new();
+                        if !has_get {
+                            let default_wifi = if sess.data_model == "TR-181" {
+                                "Device.WiFi.".to_string()
+                            } else {
+                                "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.".to_string()
+                            };
+                            if touched_wlan_prefixes.is_empty() {
+                                touched_wlan_prefixes.push(default_wifi);
+                            }
+                            for wp in touched_wlan_prefixes {
+                                if !refresh_paths.contains(&wp) {
+                                    refresh_paths.push(wp);
+                                }
+                            }
+                            let wan_refresh = if sess.data_model == "TR-181" {
+                                vec!["Device.PPP.".to_string(), "Device.IP.".to_string()]
+                            } else {
+                                vec!["InternetGatewayDevice.WANDevice.1.".to_string()]
+                            };
+                            for rp in wan_refresh {
+                                if !refresh_paths.contains(&rp) {
+                                    refresh_paths.push(rp);
+                                }
+                            }
+                        }
+                        for rp in task_refresh_paths {
+                            if !refresh_paths.contains(&rp) {
+                                refresh_paths.push(rp);
+                            }
+                        }
+                        for rp in refresh_paths {
                             let _ = state.db.enqueue_task(
                                 &sess.device_id,
                                 "get_params",
@@ -2505,6 +2664,19 @@ pub async fn cwmp_handler(
                             );
                         }
                     }
+                    if !succeeded {
+                        // Jika after_set/add_object gagal, tetap refresh path yang
+                        // diminta agar UI tidak menampilkan data basi selamanya.
+                        if let Some(ref pl) = sess.active_task_payload {
+                            for rp in collect_refresh_paths(pl) {
+                                let _ = state.db.enqueue_task(
+                                    &sess.device_id,
+                                    "get_params",
+                                    &serde_json::json!({ "paths": [rp] }),
+                                );
+                            }
+                        }
+                    }
                     // Chained WAN creation: WANConnectionDevice.{WCD} -> WANIP/PPPConnection.{SLOT} -> SetParameterValues -> Refresh
                     if succeeded {
                     if let Some(payload) = sess.active_task_payload {
@@ -2540,6 +2712,10 @@ pub async fn cwmp_handler(
                                     .collect();
                                 next_pl["next_set_params"] = serde_json::Value::Array(resolved);
                             }
+                            if let Some(mut after) = payload.get("after_set").cloned() {
+                                replace_json_placeholders(&mut after, "{WCD}", &inst_str);
+                                next_pl["after_set"] = after;
+                            }
                             let _ = state.db.enqueue_task(&sess.device_id, "add_object", &next_pl);
                         } else if let Some(arr) = payload["next_set_params"].as_array() {
                             let resolved: Vec<serde_json::Value> = arr
@@ -2548,35 +2724,58 @@ pub async fn cwmp_handler(
                                     let raw = item["name"]
                                         .as_str()
                                         .unwrap_or("")
-                                        .replace("{SLOT}", &inst_str);
+                                        .replace("{SLOT}", &inst_str)
+                                        .replace("{NEW_INSTANCE}", &inst_str);
                                     let n = paths::resolve_path_for_model(
                                         &sess.data_model,
                                         &raw,
                                     );
-                                    let v = item["value"].as_str().unwrap_or("").replace("{SLOT}", &inst_str);
+                                    let v = item["value"].as_str().unwrap_or("")
+                                        .replace("{SLOT}", &inst_str)
+                                        .replace("{NEW_INSTANCE}", &inst_str);
                                     let t = item["type"].as_str().unwrap_or("xsd:string");
                                     serde_json::json!({ "name": n, "value": v, "type": t })
                                 })
                                 .collect();
-                            if !resolved.is_empty() {
-                                let _ = state.db.enqueue_task(
-                                    &sess.device_id,
-                                    "set_params",
-                                    &serde_json::json!({ "params": resolved }),
-                                );
-                            }
                             let raw_refresh = payload["refresh_path"]
                                 .as_str()
                                 .unwrap_or("InternetGatewayDevice.WANDevice.1.");
-                            let refresh_path = paths::resolve_path_for_model(
-                                &sess.data_model,
-                                raw_refresh,
-                            );
-                            let _ = state.db.enqueue_task(
-                                &sess.device_id,
-                                "get_params",
-                                &serde_json::json!({ "paths": [refresh_path] }),
-                            );
+                            let mut refresh_paths: Vec<String> = collect_refresh_paths(&payload)
+                                .into_iter()
+                                .map(|p| paths::resolve_path_for_model(&sess.data_model, &p))
+                                .collect();
+                            if refresh_paths.is_empty() {
+                                refresh_paths.push(paths::resolve_path_for_model(
+                                    &sess.data_model,
+                                    raw_refresh,
+                                ));
+                            }
+                            if !resolved.is_empty() {
+                                let mut set_payload = serde_json::json!({ "params": resolved });
+                                if let Some(mut after) = payload.get("after_set").cloned() {
+                                    replace_json_placeholders(&mut after, "{SLOT}", &inst_str);
+                                    set_payload["after_set"] = after;
+                                    merge_refresh_paths_into_after_set(&mut set_payload, &refresh_paths);
+                                } else {
+                                    set_payload["refresh_paths"] =
+                                        serde_json::Value::Array(
+                                            refresh_paths.iter().cloned().map(serde_json::Value::String).collect()
+                                        );
+                                }
+                                let _ = state.db.enqueue_task(
+                                    &sess.device_id,
+                                    "set_params",
+                                    &set_payload,
+                                );
+                            } else {
+                                for refresh_path in refresh_paths {
+                                    let _ = state.db.enqueue_task(
+                                        &sess.device_id,
+                                        "get_params",
+                                        &serde_json::json!({ "paths": [refresh_path] }),
+                                    );
+                                }
+                            }
                         }
                     }
                     }
@@ -2792,10 +2991,17 @@ pub async fn cwmp_handler(
                                 isolation_enqueued
                             ));
                         }
+                        // Per-parameter 9005 / trailing-parent faults (and the nameless
+                        // 9005 isolation path) are handled by learning the unsupported
+                        // name(s) and retrying the remaining parameters. Do not keep
+                        // recording them as device faults; otherwise every new ONT that
+                        // rejects e.g. X_ZTE-COM_WebUserInfo. still pollutes the fault list
+                        // even though the ACS recovers in the same session.
+                        let handled_unsupported =
+                            (!invalid_names.is_empty() && other_faults.is_empty())
+                                || isolation_enqueued > 0;
                         if let Some(tid) = sess.active_task_id {
-                            if isolation_enqueued > 0 {
-                                let _ = state.db.finish_task(&tid, "failed", &result);
-                            } else if learned_single.is_some() {
+                            if isolation_enqueued > 0 || learned_single.is_some() || handled_unsupported {
                                 let _ = state
                                     .db
                                     .finish_task(&tid, "done", &format!("Skipped: {}", result));
@@ -2808,18 +3014,25 @@ pub async fn cwmp_handler(
                                 let _ = state.db.finish_task(&tid, "failed", &result);
                             }
                         }
-                        let fault_message = if let Some(ref name) = learned_single {
-                            format!("{} [{}]", message, name)
+                        if handled_unsupported {
+                            info!(
+                                "CWMP handled set_params fault on {} without recording fault: {}",
+                                sess.device_id, result
+                            );
                         } else {
-                            message.clone()
-                        };
-                        let _ = state.db.record_fault(
-                            &sess.device_id,
-                            "cwmp",
-                            &code,
-                            &fault_message,
-                            &body,
-                        );
+                            let fault_message = if let Some(ref name) = learned_single {
+                                format!("{} [{}]", message, name)
+                            } else {
+                                message.clone()
+                            };
+                            let _ = state.db.record_fault(
+                                &sess.device_id,
+                                "cwmp",
+                                &code,
+                                &fault_message,
+                                &body,
+                            );
+                        }
 
                         if !remaining.is_empty()
                             && remaining.len() < active_params.len()
@@ -3373,5 +3586,117 @@ mod tests {
             regular_params[2]["name"].as_str(),
             Some("InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword")
         );
+    }
+
+    #[test]
+    fn provision_filter_skips_unchanged_f663_password_and_keeps_changes() {
+        let current = HashMap::from([
+            (
+                "InternetGatewayDevice.DeviceInfo.X_CT-COM_TeleComAccount.Password".to_string(),
+                "DNA@2025".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName".to_string(),
+                "user".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword".to_string(),
+                "******".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.Enable".to_string(),
+                "1".to_string(),
+            ),
+        ]);
+        let updates = vec![
+            serde_json::json!({
+                "name": "InternetGatewayDevice.DeviceInfo.X_CT-COM_TeleComAccount.Password",
+                "value": "DNA@2025",
+                "type": "xsd:string"
+            }),
+            serde_json::json!({
+                "name": "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserName",
+                "value": "user",
+                "type": "xsd:string"
+            }),
+            serde_json::json!({
+                "name": "InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword",
+                "value": "user4321",
+                "type": "xsd:string"
+            }),
+            serde_json::json!({
+                "name": "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.Enable",
+                "value": "true",
+                "type": "xsd:boolean"
+            }),
+        ];
+        let filtered = filter_unchanged_provision_params(updates, &current);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(
+            filtered[0]["name"].as_str(),
+            Some("InternetGatewayDevice.UserInterface.X_ZTE-COM_WebUserInfo.UserPassword")
+        );
+        assert_eq!(filtered[0]["value"].as_str(), Some("user4321"));
+    }
+
+    #[test]
+    fn replaces_nested_placeholders_in_after_set_payload() {
+        let mut value = serde_json::json!({
+            "object_name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{WCD}.WANPPPConnection.{SLOT}.",
+            "next_set_params": [
+                {
+                    "name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{WCD}.WANPPPConnection.{SLOT}.Enable",
+                    "value": "{SLOT}",
+                    "type": "xsd:boolean"
+                }
+            ],
+            "after_set": [
+                {
+                    "object_name": "InternetGatewayDevice.X_ZTE-COM_PortBinding.",
+                    "next_set_params": [
+                        {
+                            "name": "InternetGatewayDevice.X_ZTE-COM_PortBinding.{NEW_INSTANCE}.WANInterface",
+                            "value": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{WCD}.WANPPPConnection.{SLOT}",
+                            "type": "xsd:string"
+                        }
+                    ]
+                }
+            ]
+        });
+        replace_json_placeholders(&mut value, "{WCD}", "2");
+        replace_json_placeholders(&mut value, "{SLOT}", "3");
+        replace_json_placeholders(&mut value, "{NEW_INSTANCE}", "4");
+        assert_eq!(
+            value["object_name"].as_str(),
+            Some("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.3.")
+        );
+        assert_eq!(value["next_set_params"][0]["value"].as_str(), Some("3"));
+        assert_eq!(
+            value["after_set"][0]["next_set_params"][0]["name"].as_str(),
+            Some("InternetGatewayDevice.X_ZTE-COM_PortBinding.4.WANInterface")
+        );
+        assert_eq!(
+            value["after_set"][0]["next_set_params"][0]["value"].as_str(),
+            Some("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.3")
+        );
+    }
+
+    #[test]
+    fn merges_refresh_paths_into_last_after_set_task() {
+        let mut payload = serde_json::json!({
+            "after_set": [
+                { "object_name": "InternetGatewayDevice.X_ZTE-COM_PortBinding." }
+            ]
+        });
+        let paths = vec![
+            "InternetGatewayDevice.WANDevice.1.".to_string(),
+            "InternetGatewayDevice.X_ZTE-COM_PortBinding.".to_string(),
+        ];
+        merge_refresh_paths_into_after_set(&mut payload, &paths);
+        assert_eq!(payload["after_set"][0]["refresh_paths"][0], paths[0]);
+        assert_eq!(payload["after_set"][0]["refresh_paths"][1], paths[1]);
+        // Duplicate merge must not grow the list.
+        merge_refresh_paths_into_after_set(&mut payload, &paths);
+        assert_eq!(payload["after_set"][0]["refresh_paths"].as_array().unwrap().len(), 2);
     }
 }

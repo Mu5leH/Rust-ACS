@@ -198,6 +198,54 @@ async function addTag(id) {
   }
 }
 
+function wanModeLabel(mode) {
+  if (mode === 'IP_Routed') return t('IP_Routed (PPPoE/Route standar)');
+  if (mode === 'PPPoE_Routed') return t('PPPoE_Routed (FiberHome)');
+  if (mode === 'PPPoE_Bridged') return t('PPPoE_Bridged (Bridge PPP)');
+  if (mode === 'IP_Bridged') return t('IP_Bridged (Bridge IP)');
+  return mode;
+}
+
+function syncWanModeOptions(preferred = '') {
+  const slotSelect = $('#aw_slot_type');
+  const modeSelect = $('#aw_mode');
+  if (!slotSelect || !modeSelect) return;
+  const slotType = slotSelect.value || 'WANPPPConnection';
+  let modes = [];
+  try {
+    const map = JSON.parse(slotSelect.dataset.wanModes || '{}');
+    if (Array.isArray(map[slotType])) modes = map[slotType];
+  } catch (_) {
+    modes = [];
+  }
+  if (!modes.length) {
+    modes = ['IP_Routed', 'PPPoE_Routed', 'PPPoE_Bridged', 'IP_Bridged'];
+  }
+  const previous = preferred || modeSelect.value || '';
+  const findMode = (candidate) => modes.find((mode) => mode.toLowerCase() === candidate.toLowerCase());
+  let selected = findMode(previous);
+  if (!selected) {
+    const isBridged = previous.toLowerCase().includes('bridged');
+    const fallbackOrder = isBridged
+      ? ['IP_Bridged', 'PPPoE_Bridged']
+      : ['IP_Routed', 'PPPoE_Routed'];
+    for (const candidate of fallbackOrder) {
+      selected = findMode(candidate);
+      if (selected) break;
+    }
+  }
+  if (!selected) selected = modes[0];
+
+  modeSelect.innerHTML = '';
+  modes.forEach((mode) => {
+    const option = document.createElement('option');
+    option.value = mode;
+    option.textContent = wanModeLabel(mode);
+    modeSelect.appendChild(option);
+  });
+  modeSelect.value = selected;
+}
+
 export const deviceDetailActions = {
   'set-detail-tab': async (el) => {
     state.tab = el.dataset.tab || 'summary';
@@ -274,6 +322,10 @@ export const deviceDetailActions = {
     if (panel) panel.hidden = !panel.hidden;
   },
 
+  'sync-wan-modes': () => {
+    syncWanModeOptions();
+  },
+
   'apply-wan-preset': (el) => {
     const preset = el.dataset.preset;
     const bindBoxes = document.querySelectorAll('.aw-bind');
@@ -286,7 +338,7 @@ export const deviceDetailActions = {
 
     if (preset === 'pppoe') {
       setValue('#aw_slot_type', 'WANPPPConnection');
-      setValue('#aw_mode', 'IP_Routed');
+      syncWanModeOptions('IP_Routed');
       setValue('#aw_svc', 'INTERNET');
       setValue('#aw_dhcp', 'true');
       bindBoxes.forEach((checkbox) => {
@@ -296,8 +348,8 @@ export const deviceDetailActions = {
       });
     } else if (preset === 'fh') {
       setValue('#aw_slot_type', 'WANPPPConnection');
-      setValue('#aw_mode', 'PPPoE_Routed');
-      setValue('#aw_svc', 'TR069,INTERNET');
+      syncWanModeOptions('PPPoE_Routed');
+      setValue('#aw_svc', 'TR069_INTERNET');
       setValue('#aw_dhcp', 'true');
       bindBoxes.forEach((checkbox) => {
         if (
@@ -310,12 +362,12 @@ export const deviceDetailActions = {
       });
     } else if (preset === 'bridge_ppp') {
       setValue('#aw_slot_type', 'WANPPPConnection');
-      setValue('#aw_mode', 'PPPoE_Bridged');
+      syncWanModeOptions('PPPoE_Bridged');
       setValue('#aw_svc', 'INTERNET');
       setValue('#aw_dhcp', 'false');
     } else if (preset === 'bridge_ip') {
       setValue('#aw_slot_type', 'WANIPConnection');
-      setValue('#aw_mode', 'IP_Bridged');
+      syncWanModeOptions('IP_Bridged');
       setValue('#aw_svc', 'INTERNET');
       setValue('#aw_dhcp', 'false');
     }
@@ -343,7 +395,6 @@ export const deviceDetailActions = {
         pppoe_user: $('#aw_user').value,
         pppoe_pass: $('#aw_pass').value,
         bind_interfaces: binds,
-        is_f670l: $('#aw_f670l').checked,
         dhcp_enable: dhcpValue === '' ? null : dhcpValue === 'true',
       }),
     });

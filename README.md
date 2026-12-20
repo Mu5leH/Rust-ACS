@@ -185,7 +185,7 @@ Di layar ≤640px, topbar dipecah menjadi dua baris: judul halaman + tombol menu
 - **Pagination server-side** untuk Perangkat, Tasks, Faults, dan parameter device.
 - **Tag langsung dari daftar perangkat** (dialog tambah tag, tampil di tabel/kartu; hapus dari detail).
 - **Port Forwarding CRUD**: tambah/edit/hapus aturan, auto pilih WAN INTERNET/PPPoE, dukungan parameter standar + ZTE.
-- **WAN CRUD**: tambah WAN (PPPoE Routed, FiberHome, Bridge PPP/IP, VLAN, binding LAN/SSID, opsi ZTE F670L), edit inline, hapus WAN.
+- **WAN CRUD**: tambah WAN (PPPoE Routed, FiberHome, Bridge PPP/IP, VLAN, binding LAN/SSID otomatis mengikuti capability & parameter perangkat), edit inline, hapus WAN.
 - **WLAN**: multi-SSID 2.4/5 GHz, edit SSID/password/security/channel/power, daftar client + RSSI.
 - **LAN**: IP/DHCP/DNS, status port Ethernet 1–4, daftar host.
 - **Diagnostik**: Ping dari ONT, Full Scan root, NTP/Time.

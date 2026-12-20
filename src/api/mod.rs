@@ -141,7 +141,6 @@ pub struct AddWanReq {
     pub pppoe_user: Option<String>,
     pub pppoe_pass: Option<String>,
     pub bind_interfaces: Option<String>, // comma-separated LAN/WLAN interfaces
-    pub is_f670l: Option<bool>,
     pub dhcp_enable: Option<bool>,       // enable/disable DHCP service on bound LAN/SSID
 }
 
@@ -2470,6 +2469,727 @@ async fn import_genieacs(
     }
 }
 
+const WAN_SERVICE_LEAF_CANDIDATES: &[&str] = &[
+    "X_CT-COM_ServiceList",
+    "X_TDTC_ServiceList",
+    "X_ZTE-COM_ServiceList",
+    "X_HW_SERVICELIST",
+    "X_HW_ServiceList",
+    "X_FH_ServiceList",
+    "X_CMCC_ServiceList",
+    "X_CU_ServiceList",
+    "X_ALU_COM_ServiceList",
+    "X_NOKIA_ServiceList",
+];
+
+const WAN_BIND_LEAF_CANDIDATES: &[&str] = &[
+    "X_CT-COM_LanInterface",
+    "X_TDTC_LanInterfaceBind",
+    "X_TDTC_LanInterface",
+    "X_ZTE-COM_LanInterface",
+    "X_HW_LanInterface",
+    "X_FH_LanInterface",
+    "X_CMCC_LanInterface",
+    "X_ALU_COM_LanInterface",
+    "X_NOKIA_LanInterface",
+    "X_CU_LanInterface",
+];
+
+const WAN_VLAN_LEAF_CANDIDATES: &[&str] = &[
+    "X_ZTE-COM_VLANID",
+    "X_ZTE-COM_VlanID",
+    "X_HW_VLAN",
+    "X_FH_VLAN",
+    "X_CMCC_VLANIDMark",
+    "X_CT-COM_VlanID",
+    "X_ALU_COM_VlanID",
+    "X_TDTC_VLAN",
+    "VLANID",
+    "VLANIDMark",
+];
+
+const WAN_VLAN_ENABLE_LEAF_CANDIDATES: &[&str] = &[
+    "X_ZTE-COM_VLANEnable",
+    "X_TDTC_VLANEnabled",
+    "X_HW_VLANEnable",
+    "X_FH_VLANEnable",
+    "X_CMCC_VLANEnable",
+    "VLANEnable",
+    "VLANEnabled",
+];
+
+const WAN_DHCP_LEAF_CANDIDATES: &[&str] = &[
+    "X_CT-COM_LanInterface-DHCPEnable",
+    "X_TDTC_LanInterface-DHCPEnable",
+    "X_ZTE-COM_LanInterface-DHCPEnable",
+    "X_CMCC_LanInterface-DHCPEnable",
+    "X_HW_DHCPEnable",
+    "X_FH_DHCPEnable",
+];
+
+#[derive(Debug)]
+struct ResolvedWanMode {
+    conn_mode: String,
+    is_routed: bool,
+}
+
+fn parse_connection_types(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for token in raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let token = token.trim();
+        if !token.is_empty() && !out.iter().any(|t: &String| t.eq_ignore_ascii_case(token)) {
+            out.push(token.to_string());
+        }
+    }
+    out
+}
+
+fn collect_possible_types<F>(all_params: &HashMap<String, String>, mut matches: F) -> Vec<String>
+where
+    F: FnMut(&str) -> bool,
+{
+    let mut out = Vec::new();
+    for (path, value) in all_params {
+        if !path.ends_with(".PossibleConnectionTypes") || !matches(path) {
+            continue;
+        }
+        for token in parse_connection_types(value) {
+            if !out.iter().any(|t: &String| t.eq_ignore_ascii_case(&token)) {
+                out.push(token);
+            }
+        }
+    }
+    out
+}
+
+fn advertised_connection_types(
+    all_params: &HashMap<String, String>,
+    wcd: u32,
+    slot_type: &str,
+    slot: u32,
+) -> Vec<String> {
+    let exact = format!(
+        "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.{}.{}.PossibleConnectionTypes",
+        wcd, slot_type, slot
+    );
+    if let Some(raw) = all_params.get(&exact) {
+        let parsed = parse_connection_types(raw);
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+    let same_slot = collect_possible_types(all_params, |path| {
+        path.contains(&format!(".WANConnectionDevice.{}.{}.", wcd, slot_type))
+    });
+    if !same_slot.is_empty() {
+        return same_slot;
+    }
+    // Jangan meminjam PossibleConnectionTypes milik tipe slot lain (mis. WANPPP
+    // capabilities dipakai untuk WANIP). Jika tipe slot target belum punya data,
+    // biarkan kosong agar pemetaan standar TR-098 yang dipakai sebagai fallback.
+    collect_possible_types(all_params, |path| {
+        path.contains(".WANConnectionDevice.") && path.contains(&format!(".{}.", slot_type))
+    })
+}
+
+fn resolve_wan_connection_mode(
+    raw_mode: &str,
+    slot_type: &str,
+    wcd: u32,
+    slot: u32,
+    all_params: &HashMap<String, String>,
+) -> Result<ResolvedWanMode, String> {
+    let raw = raw_mode.trim();
+    if raw.is_empty() {
+        return Err("Connection mode wajib diisi".to_string());
+    }
+    let is_bridged = raw.to_ascii_lowercase().contains("bridged");
+    let is_routed = raw.to_ascii_lowercase().contains("routed");
+    if !is_bridged && !is_routed {
+        return Err(format!(
+            "Connection mode '{}' tidak dikenali. Gunakan IP_Routed, PPPoE_Routed, IP_Bridged, atau PPPoE_Bridged",
+            raw
+        ));
+    }
+
+    let advertised = advertised_connection_types(all_params, wcd, slot_type, slot);
+    let find_advertised = |candidate: &str| -> Option<String> {
+        advertised
+            .iter()
+            .find(|t| t.eq_ignore_ascii_case(candidate))
+            .cloned()
+    };
+
+    if advertised.is_empty() {
+        // Data model perangkat belum terbaca: pakai pemetaan standar TR-098
+        // (WANIPConnection -> IP_Bridged, WANPPPConnection -> PPPoE_Bridged).
+        let conn_mode = if is_bridged {
+            if slot_type == "WANIPConnection" {
+                "IP_Bridged".to_string()
+            } else {
+                "PPPoE_Bridged".to_string()
+            }
+        } else {
+            raw.to_string()
+        };
+        return Ok(ResolvedWanMode {
+            conn_mode,
+            is_routed: !is_bridged,
+        });
+    }
+
+    if is_bridged {
+        let preferred = if raw.eq_ignore_ascii_case("PPPoE_Bridged") {
+            "PPPoE_Bridged"
+        } else if raw.eq_ignore_ascii_case("IP_Bridged") {
+            "IP_Bridged"
+        } else if slot_type == "WANIPConnection" {
+            "IP_Bridged"
+        } else {
+            "PPPoE_Bridged"
+        };
+        let alternate = if preferred == "IP_Bridged" {
+            "PPPoE_Bridged"
+        } else {
+            "IP_Bridged"
+        };
+        if let Some(mode) = find_advertised(preferred).or_else(|| find_advertised(alternate)) {
+            return Ok(ResolvedWanMode {
+                conn_mode: mode,
+                is_routed: false,
+            });
+        }
+        return Err(format!(
+            "Mode bridge tidak didukung slot {} ini. PossibleConnectionTypes perangkat: {}",
+            slot_type,
+            advertised.join(",")
+        ));
+    }
+
+    let mode = if let Some(found) = find_advertised(raw) {
+        found
+    } else if let Some(found) = find_advertised("IP_Routed") {
+        found
+    } else if let Some(found) = find_advertised("PPPoE_Routed") {
+        found
+    } else {
+        return Err(format!(
+            "Mode routed tidak didukung slot {} ini. PossibleConnectionTypes perangkat: {}",
+            slot_type,
+            advertised.join(",")
+        ));
+    };
+    Ok(ResolvedWanMode {
+        conn_mode: mode,
+        is_routed: true,
+    })
+}
+
+fn normalize_service_list_with_voip_case(raw: &str, voip_token: &str) -> String {
+    let mut tokens = Vec::new();
+    for token in raw.split(|c: char| c == ',' || c == ';' || c == '|' || c == '_' || c.is_whitespace()) {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let upper = token.to_ascii_uppercase();
+        let normalized = match upper.as_str() {
+            "INTERNET" => "INTERNET".to_string(),
+            "TR069" | "TR-069" => "TR069".to_string(),
+            "VOIP" | "VOICE" => voip_token.to_string(),
+            "OTHER" => "Other".to_string(),
+            _ => token.to_string(),
+        };
+        if !tokens.iter().any(|t: &String| t.eq_ignore_ascii_case(&normalized)) {
+            tokens.push(normalized);
+        }
+    }
+    tokens.join("_")
+}
+
+#[cfg(test)]
+fn normalize_service_list(raw: &str) -> String {
+    normalize_service_list_with_voip_case(raw, "VoIP")
+}
+
+fn normalize_service_list_for_device(
+    raw: &str,
+    all_params: &HashMap<String, String>,
+) -> String {
+    // F609 memakai token VOIP huruf besar, sedangkan F660/F670/F663/F670L
+    // memakai VoIP. Ikuti gaya yang sudah dipakai perangkat agar nilai ServiceList
+    // yang dikirim cocok dengan nilai yang sudah diterima CPE.
+    let mut upper_voip = 0usize;
+    let mut mixed_voip = 0usize;
+    for (path, value) in all_params {
+        if !path.to_ascii_lowercase().ends_with("servicelist") {
+            continue;
+        }
+        for token in value.split(|c: char| c == ',' || c == ';' || c == '|' || c == '_' || c.is_whitespace()) {
+            let token = token.trim();
+            if token.is_empty() {
+                continue;
+            }
+            if token.eq_ignore_ascii_case("voip") || token.eq_ignore_ascii_case("voice") {
+                if token.eq("VOIP") || token.eq("VOICE") {
+                    upper_voip += 1;
+                } else if token.eq("VoIP") || token.eq("Voip") {
+                    mixed_voip += 1;
+                }
+            }
+        }
+    }
+    let voip_token = if upper_voip > mixed_voip { "VOIP" } else { "VoIP" };
+    normalize_service_list_with_voip_case(raw, voip_token)
+}
+
+fn detect_wan_leaf(all_params: &HashMap<String, String>, candidates: &[&str]) -> Option<String> {
+    for cand in candidates {
+        let suffix = format!(".{}", cand);
+        if all_params.keys().any(|k| {
+            k.contains(".WANConnectionDevice.")
+                && (k.contains(".WANPPPConnection.") || k.contains(".WANIPConnection."))
+                && k.ends_with(&suffix)
+        }) {
+            return Some((*cand).to_string());
+        }
+    }
+    None
+}
+
+fn is_wcd_direct_leaf(key: &str, leaf: &str) -> bool {
+    let Some(rest) = key.strip_prefix("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.") else {
+        return false;
+    };
+    let Some((wcd, tail)) = rest.split_once('.') else {
+        return false;
+    };
+    !wcd.is_empty()
+        && wcd.chars().all(|c| c.is_ascii_digit())
+        && tail == leaf
+}
+
+fn detect_wcd_leaf(
+    all_params: &HashMap<String, String>,
+    wcd: u32,
+    candidates: &[&str],
+) -> Option<String> {
+    let prefix = format!(
+        "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.",
+        wcd
+    );
+    for cand in candidates {
+        let exact = format!("{}{}", prefix, cand);
+        if all_params.contains_key(&exact) {
+            return Some((*cand).to_string());
+        }
+    }
+    // WCD baru (belum ada di cache): pakai pola leaf WCD yang sama dari WCD lain.
+    for cand in candidates {
+        if all_params.keys().any(|k| is_wcd_direct_leaf(k, cand)) {
+            return Some((*cand).to_string());
+        }
+    }
+    None
+}
+
+fn detect_wcd_link_config_in(
+    all_params: &HashMap<String, String>,
+    only_wcd: Option<u32>,
+) -> Option<String> {
+    let mut prefixed = std::collections::BTreeSet::new();
+    let mut unprefixed = std::collections::BTreeSet::new();
+    for key in all_params.keys() {
+        let Some(rest) = key.strip_prefix("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.") else {
+            continue;
+        };
+        let Some((wcd_part, tail)) = rest.split_once('.') else {
+            continue;
+        };
+        let Ok(key_wcd) = wcd_part.parse::<u32>() else {
+            continue;
+        };
+        if only_wcd.is_some_and(|w| w != key_wcd) {
+            continue;
+        }
+        let Some((obj, leaf)) = tail.split_once('.') else {
+            continue;
+        };
+        // Hanya objek LinkConfig yang benar-benar punya VLANIDMark yang boleh
+        // ditulis VLAN-nya; objek seperti WANGponLinkConfig yang cuma memuat
+        // GPONLinkStatus tidak mendukung Set VLANIDMark.
+        if leaf != "VLANIDMark" || !obj.ends_with("LinkConfig") {
+            continue;
+        }
+        if obj.starts_with("X_") {
+            prefixed.insert(obj.to_string());
+        } else {
+            unprefixed.insert(obj.to_string());
+        }
+    }
+    prefixed
+        .into_iter()
+        .next()
+        .or_else(|| unprefixed.into_iter().next())
+}
+
+fn detect_wcd_link_config(all_params: &HashMap<String, String>, wcd: u32) -> Option<String> {
+    detect_wcd_link_config_in(all_params, Some(wcd))
+        .or_else(|| detect_wcd_link_config_in(all_params, None))
+}
+
+fn has_zte_port_binding(all_params: &HashMap<String, String>) -> bool {
+    all_params
+        .keys()
+        .any(|k| k.starts_with("InternetGatewayDevice.X_ZTE-COM_PortBinding."))
+}
+
+fn should_use_zte_port_binding(
+    huawei_bind_fields: &[String],
+    port_binding_cached: bool,
+    bind_leaf: Option<&str>,
+    profile_id: &str,
+) -> bool {
+    // Binding per-port Huawei selalu menang bila ada. Untuk ZTE, PortBinding
+    // yang sudah terbaca di cache lebih otoritatif daripada leaf LanInterface
+    // slot; fallback ke PortBinding hanya jika leaf tidak ada dan profil ZTE.
+    huawei_bind_fields.is_empty()
+        && (port_binding_cached || (bind_leaf.is_none() && profile_id == "zte"))
+}
+
+fn collect_huawei_lanbind_fields(all_params: &HashMap<String, String>) -> Vec<String> {
+    let mut fields: Vec<String> = all_params
+        .keys()
+        .filter_map(|k| {
+            if !k.contains(".WANConnectionDevice.") {
+                return None;
+            }
+            let (_, rest) = k.split_once(".X_HW_LANBIND.")?;
+            if rest.contains('.') || !rest.ends_with("Enable") {
+                return None;
+            }
+            Some(rest.to_string())
+        })
+        .collect();
+    fields.sort();
+    fields.dedup();
+    fields
+}
+
+fn interface_index_after(path: &str, marker: &str) -> Option<u32> {
+    let idx = path.find(marker)?;
+    let rest = &path[idx + marker.len()..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if end == 0 {
+        return None;
+    }
+    rest[..end].parse::<u32>().ok()
+}
+
+fn parse_bind_interfaces(raw: &str) -> (Vec<u32>, Vec<u32>) {
+    let mut lans = Vec::new();
+    let mut wlans = Vec::new();
+    for part in raw.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(n) = interface_index_after(part, "LANEthernetInterfaceConfig.") {
+            if !lans.contains(&n) {
+                lans.push(n);
+            }
+            continue;
+        }
+        if let Some(n) = interface_index_after(part, "WLANConfiguration.") {
+            if !wlans.contains(&n) {
+                wlans.push(n);
+            }
+            continue;
+        }
+        if let Some(n) = interface_index_after(part, ".SSID.") {
+            if !wlans.contains(&n) {
+                wlans.push(n);
+            }
+        }
+    }
+    (lans, wlans)
+}
+
+fn build_huawei_lanbind_updates(
+    base: &str,
+    raw_binds: &str,
+    fields: &[String],
+) -> Vec<(String, bool)> {
+    let (lans, wlans) = parse_bind_interfaces(raw_binds);
+    fields
+        .iter()
+        .map(|field| {
+            let enabled = if let Some(rest) = field.strip_prefix("Lan") {
+                rest.strip_suffix("Enable")
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .map(|n| lans.contains(&n))
+                    .unwrap_or(false)
+            } else if let Some(rest) = field.strip_prefix("SSID") {
+                rest.strip_suffix("Enable")
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .map(|n| wlans.contains(&n))
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            (format!("{}.X_HW_LANBIND.{}", base, field), enabled)
+        })
+        .collect()
+}
+
+fn fallback_service_leaf(profile_id: &str) -> &'static str {
+    match profile_id {
+        "huawei" => "X_HW_SERVICELIST",
+        "zte" => "X_ZTE-COM_ServiceList",
+        "fiberhome" => "X_FH_ServiceList",
+        "ciot_xpon" => "X_CT-COM_ServiceList",
+        _ => "X_TDTC_ServiceList",
+    }
+}
+
+fn fallback_bind_leaf(profile_id: &str) -> &'static str {
+    match profile_id {
+        "huawei" => "X_HW_LanInterface",
+        "zte" => "X_ZTE-COM_LanInterface",
+        "fiberhome" => "X_FH_LanInterface",
+        "ciot_xpon" => "X_CT-COM_LanInterface",
+        _ => "X_TDTC_LanInterface",
+    }
+}
+
+fn fallback_vlan_leaf(profile_id: &str) -> &'static str {
+    match profile_id {
+        "huawei" => "X_HW_VLAN",
+        "zte" => "X_ZTE-COM_VLANID",
+        "fiberhome" => "X_FH_VLAN",
+        "ciot_xpon" => "X_CT-COM_VlanID",
+        _ => "X_TDTC_VLAN",
+    }
+}
+
+fn find_cached_wan_param(
+    all_params: &HashMap<String, String>,
+    types: &HashMap<String, String>,
+    name: &str,
+) -> Option<(String, String)> {
+    let parts: Vec<&str> = name.rsplit('.').collect();
+    let leaf = *parts.first()?;
+    if leaf.is_empty() {
+        return None;
+    }
+    let obj = parts.get(1).copied().unwrap_or("");
+    let object_specific = obj.starts_with("X_") || obj.ends_with("LinkConfig");
+    let suffix = if object_specific {
+        format!(".{}.{}", obj, leaf)
+    } else {
+        format!(".{}", leaf)
+    };
+    let mut keys: Vec<&String> = all_params
+        .keys()
+        .chain(types.keys())
+        .filter(|k| k.contains(".WANConnectionDevice.") && k.ends_with(&suffix))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    let key = *keys.first()?;
+    let typ = types.get(key).cloned().unwrap_or_default();
+    let current = all_params.get(key).cloned().unwrap_or_default();
+    Some((typ, current))
+}
+
+fn device_uses_numeric_booleans(
+    all_params: &HashMap<String, String>,
+    types: &HashMap<String, String>,
+) -> bool {
+    let mut numeric = 0usize;
+    let mut textual = 0usize;
+    for (path, value) in all_params {
+        if !path.contains(".WANConnectionDevice.") {
+            continue;
+        }
+        let Some(typ) = types.get(path) else {
+            continue;
+        };
+        if !typ.to_ascii_lowercase().contains("boolean") {
+            continue;
+        }
+        match value.trim() {
+            "1" | "0" => numeric += 1,
+            "true" | "false" => textual += 1,
+            _ => {}
+        }
+    }
+    numeric > textual
+}
+
+fn normalize_wan_generated_updates(
+    updates: Vec<serde_json::Value>,
+    all_params: &HashMap<String, String>,
+    types: &HashMap<String, String>,
+) -> Vec<serde_json::Value> {
+    let numeric_booleans = device_uses_numeric_booleans(all_params, types);
+    updates
+        .into_iter()
+        .map(|item| {
+            let name = item["name"].as_str().unwrap_or("");
+            let declared_value = item["value"].as_str().unwrap_or("");
+            let declared_type = item["type"].as_str().unwrap_or("xsd:string");
+            let cached = find_cached_wan_param(all_params, types, name);
+            let effective_type = cached
+                .as_ref()
+                .map(|(t, _)| t.as_str())
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or(declared_type);
+            let current = cached.as_ref().map(|(_, v)| v.as_str());
+            let is_boolean = declared_type.to_ascii_lowercase().contains("boolean")
+                || effective_type.to_ascii_lowercase().contains("boolean");
+            let parsed_bool = match declared_value.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" | "enable" | "enabled" => Some(true),
+                "0" | "false" | "no" | "off" | "disable" | "disabled" => Some(false),
+                _ => None,
+            };
+            let effective_is_numeric = effective_type.to_ascii_lowercase().contains("int")
+                || effective_type.to_ascii_lowercase().contains("unsigned")
+                || effective_type.to_ascii_lowercase().contains("long");
+            let value = if is_boolean && parsed_bool.is_some() {
+                let flag = parsed_bool.unwrap();
+                if effective_is_numeric {
+                    // Beberapa vendor (mis. Huawei X_HW_LANBIND.*Enable)
+                    // mengetikkan flag boolean sebagai xsd:unsignedInt 0/1.
+                    if flag { "1" } else { "0" }.to_string()
+                } else {
+                    let numeric_style = current
+                        .map(|v| matches!(v.trim(), "1" | "0"))
+                        .filter(|_| current.is_some_and(|v| !v.trim().is_empty()))
+                        .unwrap_or(numeric_booleans);
+                    if numeric_style {
+                        if flag { "1" } else { "0" }.to_string()
+                    } else if flag {
+                        "true".to_string()
+                    } else {
+                        "false".to_string()
+                    }
+                }
+            } else {
+                normalize_param_value_for_type(declared_value, effective_type, current)
+            };
+            serde_json::json!({
+                "name": name,
+                "value": value,
+                "type": effective_type
+            })
+        })
+        .collect()
+}
+
+fn parse_wan_vlan_input(raw: Option<&str>) -> Result<Option<u16>, String> {
+    let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let value = text
+        .parse::<u16>()
+        .map_err(|_| format!("VLAN ID '{}' tidak valid. Gunakan angka 0–4094", text))?;
+    if value > 4094 {
+        return Err(format!("VLAN ID {} di luar rentang 0–4094", value));
+    }
+    Ok(Some(value))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_wan_vlan_updates(
+    base: &str,
+    wcd_base: &str,
+    link_cfg: Option<&str>,
+    wcd_vlan_leaf: Option<&str>,
+    wcd_vlan_enabled: Option<&str>,
+    slot_vlan_leaf: Option<&str>,
+    slot_vlan_enable: Option<&str>,
+    prof_id: &str,
+    vlan: Option<u16>,
+    new_wcd: bool,
+) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let mut push = |name: String, value: String, typ: &str| {
+        out.push(serde_json::json!({ "name": name, "value": value, "type": typ }));
+    };
+
+    match vlan {
+        Some(vlan_id) => {
+            let has_vlan = vlan_id > 0;
+            let vlan_value = vlan_id.to_string();
+            // Untuk Tenda yang mengekspos VLAN di level WCD (X_TDTC_VLAN),
+            // field itu yang otoritatif. Jangan kirim WANEponLinkConfig.VLANIDMark
+            // bersamaan karena duplikat dan sebagian firmware menolaknya.
+            if let Some(wcd_vlan) = wcd_vlan_leaf {
+                push(format!("{}.{}", wcd_base, wcd_vlan), vlan_value, "xsd:unsignedInt");
+                if let Some(enabled_leaf) = wcd_vlan_enabled {
+                    push(
+                        format!("{}.{}", wcd_base, enabled_leaf),
+                        if has_vlan { "true" } else { "false" }.to_string(),
+                        "xsd:boolean",
+                    );
+                }
+            } else if let Some(link_obj) = link_cfg {
+                push(format!("{}.{}.Enable", wcd_base, link_obj), "true".into(), "xsd:boolean");
+                push(
+                    format!("{}.{}.Mode", wcd_base, link_obj),
+                    if has_vlan { "2" } else { "0" }.into(),
+                    "xsd:unsignedInt",
+                );
+                push(
+                    format!("{}.{}.VLANIDMark", wcd_base, link_obj),
+                    vlan_value,
+                    "xsd:unsignedInt",
+                );
+            } else if has_vlan {
+                let vlan_param = slot_vlan_leaf
+                    .map(str::to_string)
+                    .unwrap_or_else(|| fallback_vlan_leaf(prof_id).to_string());
+                if vlan_param == "X_CMCC_VLANIDMark" {
+                    push(format!("{}.X_CMCC_VLANMode", base), "1".into(), "xsd:unsignedInt");
+                }
+                push(format!("{}.{}", base, vlan_param), vlan_value, "xsd:unsignedInt");
+                if let Some(enabled_leaf) = slot_vlan_enable {
+                    push(format!("{}.{}", base, enabled_leaf), "true".into(), "xsd:boolean");
+                }
+            }
+        }
+        None => {
+            // Tidak ada VLAN yang diminta. Hanya siapkan default untagged untuk
+            // WCD yang baru dibuat; jangan ubah VLAN WCD lama yang mungkin
+            // dipakai WAN lain di dalamnya.
+            if new_wcd {
+                if let Some(wcd_vlan) = wcd_vlan_leaf {
+                    push(format!("{}.{}", wcd_base, wcd_vlan), "0".into(), "xsd:unsignedInt");
+                    if let Some(enabled_leaf) = wcd_vlan_enabled {
+                        push(
+                            format!("{}.{}", wcd_base, enabled_leaf),
+                            "false".into(),
+                            "xsd:boolean",
+                        );
+                    }
+                } else if let Some(link_obj) = link_cfg {
+                    push(format!("{}.{}.Enable", wcd_base, link_obj), "true".into(), "xsd:boolean");
+                    push(format!("{}.{}.Mode", wcd_base, link_obj), "0".into(), "xsd:unsignedInt");
+                    push(
+                        format!("{}.{}.VLANIDMark", wcd_base, link_obj),
+                        "0".into(),
+                        "xsd:unsignedInt",
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
 async fn add_wan_config(
     State(st): State<ApiState>,
     Path(id): Path<String>,
@@ -2482,6 +3202,7 @@ async fn add_wan_config(
         );
     };
     let all_params = st.db.get_device_params_map(&id).unwrap_or_default();
+    let stored_types = st.db.get_device_param_types(&id).unwrap_or_default();
     let wcd = req.wan_conn_dev.unwrap_or(1);
     let slot = req.slot_index.unwrap_or(1);
     let slot_type = if req.slot_type == "WANIPConnection" {
@@ -2490,7 +3211,26 @@ async fn add_wan_config(
         "WANPPPConnection"
     };
     let create_new = req.create_new_object.unwrap_or(true);
-    let wcd_prefix = format!("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.", wcd);
+
+    // Validasi mode terhadap PossibleConnectionTypes yang benar-benar diiklankan
+    // perangkat (mis. F660/F670 hanya mengiklankan PPPoE_Bridged untuk bridge,
+    // sedangkan Tenda HG3/HG7 tidak mengiklankan bridge sama sekali).
+    let mode = match resolve_wan_connection_mode(&req.conn_mode, slot_type, wcd, slot, &all_params) {
+        Ok(m) => m,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "ok": false, "error": msg })),
+            );
+        }
+    };
+    let conn_mode = mode.conn_mode;
+    let is_routed = mode.is_routed;
+
+    let wcd_prefix = format!(
+        "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}.",
+        wcd
+    );
     let wcd_exists = all_params.keys().any(|k| k.starts_with(&wcd_prefix));
 
     let wcd_token = if create_new && !wcd_exists {
@@ -2503,7 +3243,10 @@ async fn add_wan_config(
     } else {
         slot.to_string()
     };
-    let wcd_base = format!("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}", wcd_token);
+    let wcd_base = format!(
+        "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{}",
+        wcd_token
+    );
     let base = format!("{}.{}.{}", wcd_base, slot_type, slot_token);
 
     let prof_id = dev.vendor_profile.as_str();
@@ -2512,118 +3255,72 @@ async fn add_wan_config(
         updates.push(serde_json::json!({ "name": name, "value": val, "type": t }));
     };
 
-    // Auto-normalize ConnectionType so Bridge never sends an invalid type for WANIPConnection vs WANPPPConnection
-    let raw_mode = req.conn_mode.trim();
-    let conn_mode = if raw_mode.contains("Bridged") {
-        if slot_type == "WANIPConnection" {
-            "IP_Bridged"
-        } else {
-            "PPPoE_Bridged"
-        }
-    } else {
-        raw_mode
-    };
-    let is_routed = conn_mode.contains("Routed");
-
-    // Auto-detect actual vendor parameter names from device_parameters first (works on ZTE F460/F609 CT-COM, F670L, Huawei, FiberHome, CIOT!)
-    let detect_leaf = |candidates: &[&str], fallback: &str| -> String {
-        for cand in candidates {
-            let suffix = format!(".{}", cand);
-            if all_params.keys().any(|k| k.contains("WANConnectionDevice.") && k.ends_with(&suffix)) {
-                return (*cand).to_string();
-            }
-        }
-        fallback.to_string()
-    };
-
-    let svc_fallback = match prof_id {
-        "huawei" => "X_HW_SERVICELIST",
-        "zte" => "X_ZTE-COM_ServiceList",
-        "fiberhome" => "X_FH_ServiceList",
-        "ciot_xpon" => "X_CMCC_ServiceList",
-        _ => "X_CT-COM_ServiceList",
-    };
-    let svc_param = detect_leaf(
-        &[
-            "X_CT-COM_ServiceList",
-            "X_ZTE-COM_ServiceList",
-            "X_HW_SERVICELIST",
-            "X_FH_ServiceList",
-            "X_CMCC_ServiceList",
-        ],
-        svc_fallback,
+    let svc_param = detect_wan_leaf(&all_params, WAN_SERVICE_LEAF_CANDIDATES)
+        .unwrap_or_else(|| fallback_service_leaf(prof_id).to_string());
+    let bind_leaf = detect_wan_leaf(&all_params, WAN_BIND_LEAF_CANDIDATES);
+    let huawei_bind_fields = collect_huawei_lanbind_fields(&all_params);
+    let use_huawei_bind = !huawei_bind_fields.is_empty();
+    let port_binding_cached = has_zte_port_binding(&all_params);
+    let use_zte_port_binding = should_use_zte_port_binding(
+        &huawei_bind_fields,
+        port_binding_cached,
+        bind_leaf.as_deref(),
+        prof_id,
     );
+    let bind_param = bind_leaf
+        .clone()
+        .unwrap_or_else(|| fallback_bind_leaf(prof_id).to_string());
 
-    let bind_fallback = match prof_id {
-        "huawei" => "X_HW_LanInterface",
-        "zte" => "X_ZTE-COM_LanInterface",
-        "fiberhome" => "X_FH_LanInterface",
-        "ciot_xpon" => "X_CMCC_LanInterface",
-        _ => "X_CT-COM_LanInterface",
-    };
-    let bind_param = detect_leaf(
-        &[
-            "X_CT-COM_LanInterface",
-            "X_ZTE-COM_LanInterface",
-            "X_HW_LanInterface",
-            "X_FH_LanInterface",
-            "X_CMCC_LanInterface",
-        ],
-        bind_fallback,
-    );
-
-    // Check if VLAN is configured at WANConnectionDevice.{wcd}.X_CT-COM_WANEponLinkConfig / WANGponLinkConfig (ZTE F460/F609 CT-COM!)
-    let ct_link_cfg = if all_params.keys().any(|k| k.contains(".X_CT-COM_WANEponLinkConfig.VLANIDMark")) {
-        Some("X_CT-COM_WANEponLinkConfig")
-    } else if all_params.keys().any(|k| k.contains(".X_CT-COM_WANGponLinkConfig.VLANIDMark")) {
-        Some("X_CT-COM_WANGponLinkConfig")
-    } else {
-        None
-    };
-
-    if let Some(ref vlan) = req.vlan_id {
-        let v = vlan.trim();
-        let has_vlan = !v.is_empty() && v != "0";
-        if let Some(link_obj) = ct_link_cfg {
-            push_s(format!("{}.{}.Enable", wcd_base, link_obj), "true", "xsd:boolean");
-            if has_vlan {
-                push_s(format!("{}.{}.Mode", wcd_base, link_obj), "2", "xsd:unsignedInt");
-                push_s(format!("{}.{}.VLANIDMark", wcd_base, link_obj), v, "xsd:unsignedInt");
-            } else {
-                push_s(format!("{}.{}.Mode", wcd_base, link_obj), "0", "xsd:unsignedInt");
-                push_s(format!("{}.{}.VLANIDMark", wcd_base, link_obj), "0", "xsd:unsignedInt");
-            }
-        } else if has_vlan {
-            let vlan_param = detect_leaf(
-                &["X_HW_VLAN", "X_ZTE-COM_VLANID", "X_ZTE-COM_VlanID", "X_FH_VLAN", "X_CMCC_VLANIDMark", "VLANID"],
-                match prof_id {
-                    "huawei" => "X_HW_VLAN",
-                    "zte" => "X_ZTE-COM_VLANID",
-                    "fiberhome" => "X_FH_VLAN",
-                    "ciot_xpon" => "X_CMCC_VLANIDMark",
-                    _ => "VLANID",
-                },
+    // VLAN dapat berada di link config level WCD (CT-COM/TDTC), WCD X_TDTC_VLAN,
+    // atau leaf WAN slot (ZTE/Huawei/FiberHome).
+    let requested_vlan = match parse_wan_vlan_input(req.vlan_id.as_deref()) {
+        Ok(v) => v,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "ok": false, "error": msg })),
             );
-            if vlan_param == "X_CMCC_VLANIDMark" {
-                push_s(format!("{}.X_CMCC_VLANMode", base), "1", "xsd:unsignedInt");
-            }
-            push_s(format!("{}.{}", base, vlan_param), v, "xsd:unsignedInt");
         }
-    } else if let Some(link_obj) = ct_link_cfg {
-        // Ensure EPON/GPON link config is enabled even for untagged Bridge WAN on ZTE CT-COM
-        push_s(format!("{}.{}.Enable", wcd_base, link_obj), "true", "xsd:boolean");
-        push_s(format!("{}.{}.Mode", wcd_base, link_obj), "0", "xsd:unsignedInt");
+    };
+    let link_cfg = detect_wcd_link_config(&all_params, wcd);
+    let wcd_vlan_leaf = detect_wcd_leaf(&all_params, wcd, &["X_TDTC_VLAN", "VLANID"]);
+    let wcd_vlan_enabled = detect_wcd_leaf(
+        &all_params,
+        wcd,
+        &["X_TDTC_VLANEnabled", "VLANEnabled", "VLANEnable"],
+    );
+    let slot_vlan_leaf = detect_wan_leaf(&all_params, WAN_VLAN_LEAF_CANDIDATES);
+    let slot_vlan_enable = detect_wan_leaf(&all_params, WAN_VLAN_ENABLE_LEAF_CANDIDATES);
+    let new_wcd = create_new && !wcd_exists;
+    for item in build_wan_vlan_updates(
+        &base,
+        &wcd_base,
+        link_cfg.as_deref(),
+        wcd_vlan_leaf.as_deref(),
+        wcd_vlan_enabled.as_deref(),
+        slot_vlan_leaf.as_deref(),
+        slot_vlan_enable.as_deref(),
+        prof_id,
+        requested_vlan,
+        new_wcd,
+    ) {
+        push_s(
+            item["name"].as_str().unwrap_or_default().to_string(),
+            item["value"].as_str().unwrap_or_default(),
+            item["type"].as_str().unwrap_or("xsd:string"),
+        );
     }
 
     push_s(format!("{}.Enable", base), "true", "xsd:boolean");
-    push_s(format!("{}.ConnectionType", base), conn_mode, "xsd:string");
+    push_s(format!("{}.ConnectionType", base), &conn_mode, "xsd:string");
 
     if is_routed {
         push_s(format!("{}.NATEnabled", base), "true", "xsd:boolean");
     }
 
-    if !req.service_list.trim().is_empty() {
-        push_s(format!("{}.{}", base, svc_param), req.service_list.trim(), "xsd:string");
+    let service_list = normalize_service_list_for_device(&req.service_list, &all_params);
+    if !service_list.is_empty() {
+        push_s(format!("{}.{}", base, svc_param), &service_list, "xsd:string");
     }
 
     // PPPoE credentials when WANPPPConnection + Routed
@@ -2640,30 +3337,50 @@ async fn add_wan_config(
         }
     }
 
-    // Port Binding (LAN 1..4 / SSID 1..8, plus WAN interface itself for ZTE F670L)
+    // Binding: dari parameter yang benar-benar ada di perangkat.
+    // - Huawei: X_HW_LANBIND.LanNEnable/SSIDNEnable (boolean per port)
+    // - ZTE tanpa X_ZTE-COM_LanInterface: X_ZTE-COM_PortBinding.{n}
+    // - Vendor lain: leaf LanInterface / LanInterfaceBind pada slot WAN
+    let mut after_set: Vec<serde_json::Value> = Vec::new();
     if let Some(ref binds) = req.bind_interfaces {
-        let mut b_str = binds.trim().to_string();
+        let b_str = binds.trim();
         if !b_str.is_empty() {
-            if req.is_f670l.unwrap_or(false) && !b_str.contains(&base) {
-                b_str = format!("{},{}", base, b_str);
+            if use_huawei_bind {
+                for (name, enabled) in
+                    build_huawei_lanbind_updates(&base, b_str, &huawei_bind_fields)
+                {
+                    push_s(
+                        name,
+                        if enabled { "true" } else { "false" },
+                        "xsd:boolean",
+                    );
+                }
+            } else if use_zte_port_binding {
+                after_set.push(serde_json::json!({
+                    "object_name": "InternetGatewayDevice.X_ZTE-COM_PortBinding.",
+                    "refresh_path": "InternetGatewayDevice.X_ZTE-COM_PortBinding.",
+                    "next_set_params": [
+                        {
+                            "name": "InternetGatewayDevice.X_ZTE-COM_PortBinding.{NEW_INSTANCE}.WANInterface",
+                            "value": base,
+                            "type": "xsd:string"
+                        },
+                        {
+                            "name": "InternetGatewayDevice.X_ZTE-COM_PortBinding.{NEW_INSTANCE}.LANInterface",
+                            "value": b_str,
+                            "type": "xsd:string"
+                        }
+                    ]
+                }));
+            } else {
+                push_s(format!("{}.{}", base, bind_param), b_str, "xsd:string");
             }
-            push_s(format!("{}.{}", base, bind_param), &b_str, "xsd:string");
         }
     }
 
     // Optional DHCP Service Enable/Disable on bound LAN/SSID (auto-detected per vendor to avoid 9005)
     if let Some(dhcp_en) = req.dhcp_enable {
-        let dhcp_candidates = [
-            "X_CT-COM_LanInterface-DHCPEnable",
-            "X_ZTE-COM_LanInterface-DHCPEnable",
-            "X_CMCC_LanInterface-DHCPEnable",
-            "X_HW_DHCPEnable",
-            "X_FH_DHCPEnable",
-        ];
-        if let Some(dhcp_leaf) = dhcp_candidates.iter().find(|cand| {
-            let suffix = format!(".{}", cand);
-            all_params.keys().any(|k| k.contains("WANConnectionDevice.") && k.ends_with(&suffix))
-        }) {
+        if let Some(dhcp_leaf) = detect_wan_leaf(&all_params, WAN_DHCP_LEAF_CANDIDATES) {
             push_s(
                 format!("{}.{}", base, dhcp_leaf),
                 if dhcp_en { "true" } else { "false" },
@@ -2672,49 +3389,62 @@ async fn add_wan_config(
         }
     }
 
+    let updates = normalize_wan_generated_updates(updates, &all_params, &stored_types);
+    let after_set_opt = if after_set.is_empty() {
+        None
+    } else {
+        Some(serde_json::Value::Array(after_set))
+    };
+
+    let has_after_set = after_set_opt.is_some();
     let tid = if create_new {
         if !wcd_exists {
             // Step 1: Create WANConnectionDevice.{WCD}, then auto-chain child WANIP/PPPConnection.{SLOT}, then SetParameterValues!
-            match st.db.enqueue_task(
-                &id,
-                "add_object",
-                &serde_json::json!({
-                    "object_name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.",
-                    "next_add_child": slot_type,
-                    "next_set_params": updates
-                }),
-            ) {
+            let mut payload = serde_json::json!({
+                "object_name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.",
+                "next_add_child": slot_type,
+                "next_set_params": updates
+            });
+            if let Some(after) = after_set_opt {
+                payload["after_set"] = after;
+            }
+            match st.db.enqueue_task(&id, "add_object", &payload) {
                 Ok(t) => t,
                 Err(e) => return queue_full_response(e),
             }
         } else {
             // WANConnectionDevice.{wcd} exists: create child slot, then auto-chain SetParameterValues!
             let obj_parent = format!("{}.{}.", wcd_base, slot_type);
-            match st.db.enqueue_task(
-                &id,
-                "add_object",
-                &serde_json::json!({
-                    "object_name": obj_parent,
-                    "next_set_params": updates
-                }),
-            ) {
+            let mut payload = serde_json::json!({
+                "object_name": obj_parent,
+                "next_set_params": updates
+            });
+            if let Some(after) = after_set_opt {
+                payload["after_set"] = after;
+            }
+            match st.db.enqueue_task(&id, "add_object", &payload) {
                 Ok(t) => t,
                 Err(e) => return queue_full_response(e),
             }
         }
     } else {
-        let t = match st
-            .db
-            .enqueue_task(&id, "set_params", &serde_json::json!({ "params": updates }))
-        {
+        let mut payload = serde_json::json!({ "params": updates });
+        if let Some(after) = after_set_opt {
+            payload["after_set"] = after;
+        }
+        let t = match st.db.enqueue_task(&id, "set_params", &payload) {
             Ok(t) => t,
             Err(e) => return queue_full_response(e),
         };
-        let _ = st.db.enqueue_task(
-            &id,
-            "get_params",
-            &serde_json::json!({ "paths": ["InternetGatewayDevice.WANDevice.1."] }),
-        );
+        if !has_after_set {
+            // Bila ada after_set (mis. AddObject PortBinding), refresh WAN
+            // ditunda sampai rangkaian after_set selesai agar binding sudah ada.
+            let _ = st.db.enqueue_task(
+                &id,
+                "get_params",
+                &serde_json::json!({ "paths": ["InternetGatewayDevice.WANDevice.1."] }),
+            );
+        }
         t
     };
 
@@ -2732,6 +3462,8 @@ async fn add_wan_config(
             "ok": true,
             "task_id": tid,
             "target_path": base,
+            "conn_mode": conn_mode,
+            "service_list": service_list,
             "params_count": updates.len(),
             "summon": summon_msg
         })),
@@ -3675,7 +4407,15 @@ fn serve_asset(path: &str) -> impl IntoResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_param_value_for_type;
+    use super::{
+        build_huawei_lanbind_updates, build_wan_vlan_updates, detect_wcd_leaf,
+        detect_wcd_link_config, detect_wan_leaf, has_zte_port_binding,
+        normalize_param_value_for_type, normalize_service_list,
+        normalize_service_list_for_device, normalize_wan_generated_updates,
+        parse_bind_interfaces, parse_wan_vlan_input, resolve_wan_connection_mode,
+        should_use_zte_port_binding, WAN_BIND_LEAF_CANDIDATES,
+    };
+    use std::collections::HashMap;
 
     #[test]
     fn normalizes_boolean_and_numeric_values() {
@@ -3703,5 +4443,454 @@ mod tests {
             normalize_param_value_for_type("0", "xsd:boolean", Some("true")),
             "false"
         );
+    }
+
+    fn wan_map(entries: &[(&str, &str)]) -> HashMap<String, String> {
+        entries
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn bridge_mode_follows_advertised_connection_types() {
+        let f660 = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.PossibleConnectionTypes",
+            "IP_Routed,PPPoE_Bridged",
+        )]);
+        let mode = resolve_wan_connection_mode("IP_Bridged", "WANIPConnection", 1, 1, &f660)
+            .expect("bridge mode should be adapted");
+        assert_eq!(mode.conn_mode, "PPPoE_Bridged");
+        assert!(!mode.is_routed);
+
+        let tenda = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.PossibleConnectionTypes",
+            "IP_Routed,Unconfigured",
+        )]);
+        let err = resolve_wan_connection_mode("PPPoE_Bridged", "WANPPPConnection", 1, 1, &tenda)
+            .unwrap_err();
+        assert!(err.contains("IP_Routed,Unconfigured"));
+
+        let f670l = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.PossibleConnectionTypes",
+            "IP_Routed,IP_Bridged,IP_Routed,PPPoE_Bridged",
+        )]);
+        let mode = resolve_wan_connection_mode("IP_Bridged", "WANIPConnection", 1, 1, &f670l)
+            .expect("F670L WANIP bridge");
+        assert_eq!(mode.conn_mode, "IP_Bridged");
+        let mode = resolve_wan_connection_mode("PPPoE_Bridged", "WANPPPConnection", 1, 1, &f670l)
+            .expect("F670L WANPPP bridge");
+        assert_eq!(mode.conn_mode, "PPPoE_Bridged");
+    }
+
+    #[test]
+    fn bridge_mode_falls_back_when_capabilities_not_cached() {
+        let empty = HashMap::new();
+        let mode = resolve_wan_connection_mode("IP_Bridged", "WANIPConnection", 1, 1, &empty)
+            .expect("standard fallback");
+        assert_eq!(mode.conn_mode, "IP_Bridged");
+        let mode = resolve_wan_connection_mode("PPPoE_Bridged", "WANPPPConnection", 1, 1, &empty)
+            .expect("standard fallback");
+        assert_eq!(mode.conn_mode, "PPPoE_Bridged");
+    }
+
+    #[test]
+    fn normalizes_service_list_to_underscore_tokens() {
+        assert_eq!(normalize_service_list("TR069,INTERNET"), "TR069_INTERNET");
+        assert_eq!(normalize_service_list("VOIP, INTERNET"), "VoIP_INTERNET");
+        assert_eq!(normalize_service_list("INTERNET_TR069_VoIP"), "INTERNET_TR069_VoIP");
+        assert_eq!(normalize_service_list("INTERNET_TR069_VOIP"), "INTERNET_TR069_VoIP");
+        assert_eq!(normalize_service_list("TR069_VoIP"), "TR069_VoIP");
+        assert_eq!(normalize_service_list("VoIP_TR069"), "VoIP_TR069");
+        assert_eq!(normalize_service_list("Other"), "Other");
+        assert_eq!(normalize_service_list(""), "");
+
+        let f609_params = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_ZTE-COM_ServiceList",
+            "INTERNET_TR069_VOIP",
+        )]);
+        assert_eq!(
+            normalize_service_list_for_device("INTERNET_TR069_VoIP", &f609_params),
+            "INTERNET_TR069_VOIP"
+        );
+        let f670_params = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_ZTE-COM_ServiceList",
+            "INTERNET_TR069_VoIP",
+        )]);
+        assert_eq!(
+            normalize_service_list_for_device("INTERNET_TR069_VOIP", &f670_params),
+            "INTERNET_TR069_VoIP"
+        );
+    }
+
+    #[test]
+    fn resolves_vendor_wan_leaves_from_cached_parameters() {
+        let f663 = wan_map(&[
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_CT-COM_ServiceList",
+                "INTERNET",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.X_CT-COM_WANGponLinkConfig.VLANIDMark",
+                "550",
+            ),
+        ]);
+        assert_eq!(
+            detect_wan_leaf(&f663, super::WAN_SERVICE_LEAF_CANDIDATES).as_deref(),
+            Some("X_CT-COM_ServiceList")
+        );
+        assert_eq!(
+            detect_wcd_link_config(&f663, 1).as_deref(),
+            Some("X_CT-COM_WANGponLinkConfig")
+        );
+
+        let tenda = wan_map(&[
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_TDTC_LanInterface-DHCPEnable",
+                "false",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_TDTC_LanInterface",
+                "",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANEponLinkConfig.VLANIDMark",
+                "0",
+            ),
+        ]);
+        assert_eq!(
+            detect_wan_leaf(&tenda, WAN_BIND_LEAF_CANDIDATES).as_deref(),
+            Some("X_TDTC_LanInterface")
+        );
+        assert_eq!(
+            detect_wcd_link_config(&tenda, 1).as_deref(),
+            Some("WANEponLinkConfig")
+        );
+    }
+
+    #[test]
+    fn maps_huawei_lanbind_ports_to_booleans() {
+        let all_params = wan_map(&[
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_LANBIND.Lan1Enable",
+                "1",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_LANBIND.Lan2Enable",
+                "0",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_LANBIND.SSID1Enable",
+                "0",
+            ),
+        ]);
+        let fields = super::collect_huawei_lanbind_fields(&all_params);
+        let updates = build_huawei_lanbind_updates(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1",
+            "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.1,InternetGatewayDevice.LANDevice.1.WLANConfiguration.1",
+            &fields,
+        );
+        assert_eq!(updates.len(), 3);
+        assert!(updates.iter().any(|(name, val)| name.ends_with("Lan1Enable") && *val));
+        assert!(updates.iter().any(|(name, val)| name.ends_with("Lan2Enable") && !*val));
+        assert!(updates.iter().any(|(name, val)| name.ends_with("SSID1Enable") && *val));
+        let (lans, wlans) = parse_bind_interfaces(
+            "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig.2,InternetGatewayDevice.LANDevice.1.WLANConfiguration.5",
+        );
+        assert_eq!(lans, vec![2]);
+        assert_eq!(wlans, vec![5]);
+    }
+
+    #[test]
+    fn advertised_types_are_scoped_to_requested_slot_type() {
+        let params = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.PossibleConnectionTypes",
+            "IP_Routed,Unconfigured",
+        )]);
+        // WANIP tidak punya data capability sendiri -> fallback standar, bukan
+        // ikut menolak karena capability WANPPP tidak punya bridge.
+        let mode = resolve_wan_connection_mode("IP_Bridged", "WANIPConnection", 1, 1, &params)
+            .expect("WANIP should use standard fallback when its own capability is unknown");
+        assert_eq!(mode.conn_mode, "IP_Bridged");
+    }
+
+    #[test]
+    fn resolves_wcd_leaves_from_other_wcd_when_target_is_new() {
+        let params = wan_map(&[
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.X_TDTC_VLAN",
+                "100",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.X_TDTC_VLANEnabled",
+                "0",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_TDTC_ServiceList",
+                "INTERNET",
+            ),
+        ]);
+        assert_eq!(
+            detect_wcd_leaf(&params, 2, &["X_TDTC_VLAN", "VLANID"]).as_deref(),
+            Some("X_TDTC_VLAN")
+        );
+        assert_eq!(
+            detect_wcd_leaf(&params, 2, &["X_TDTC_VLANEnabled"]).as_deref(),
+            Some("X_TDTC_VLANEnabled")
+        );
+        assert!(
+            detect_wcd_leaf(&params, 2, &["X_TDTC_ServiceList"]).is_none(),
+            "slot leaf must not be mistaken for a WCD-level leaf"
+        );
+        assert!(
+            detect_wan_leaf(&params, &["VLANIDMark", "X_TDTC_ServiceList"]).is_some()
+        );
+        assert!(
+            detect_wan_leaf(
+                &wan_map(&[(
+                    "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANEponLinkConfig.VLANIDMark",
+                    "100",
+                )]),
+                &["VLANIDMark"]
+            )
+            .is_none(),
+            "WCD LinkConfig leaf must not be mistaken for a WAN slot leaf"
+        );
+
+        let link = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.3.WANEponLinkConfig.VLANIDMark",
+            "0",
+        )]);
+        assert_eq!(
+            detect_wcd_link_config(&link, 1).as_deref(),
+            Some("WANEponLinkConfig")
+        );
+    }
+
+    #[test]
+    fn normalizes_generated_wan_booleans_to_device_lexical_style() {
+        let params = wan_map(&[
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Enable",
+                "1",
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_ZTE-COM_VLANEnable",
+                "1",
+            ),
+        ]);
+        let types = HashMap::from([
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Enable".to_string(),
+                "xsd:boolean".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_ZTE-COM_VLANEnable".to_string(),
+                "xsd:unsignedInt".to_string(),
+            ),
+        ]);
+        let updates = normalize_wan_generated_updates(
+            vec![
+                serde_json::json!({
+                    "name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.{SLOT}.Enable",
+                    "value": "true",
+                    "type": "xsd:boolean"
+                }),
+                serde_json::json!({
+                    "name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.{SLOT}.X_ZTE-COM_VLANEnable",
+                    "value": "true",
+                    "type": "xsd:boolean"
+                }),
+                serde_json::json!({
+                    "name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.{SLOT}.X_ZTE-COM_ServiceList",
+                    "value": "INTERNET_TR069_VoIP",
+                    "type": "xsd:string"
+                }),
+            ],
+            &params,
+            &types,
+        );
+        assert_eq!(updates[0]["value"], "1");
+        assert_eq!(updates[0]["type"], "xsd:boolean");
+        assert_eq!(updates[1]["value"], "1");
+        assert_eq!(updates[1]["type"], "xsd:unsignedInt");
+        assert_eq!(updates[2]["value"], "INTERNET_TR069_VoIP");
+
+        // unsignedInt flag on Huawei X_HW_LANBIND must become 1/0 even when
+        // the rest of the WAN subtree uses textual booleans.
+        let hw_params = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Enable",
+            "true",
+        )]);
+        let hw_types = HashMap::from([(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.X_HW_LANBIND.Lan1Enable"
+                .to_string(),
+            "xsd:unsignedInt".to_string(),
+        )]);
+        let hw_updates = normalize_wan_generated_updates(
+            vec![serde_json::json!({
+                "name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.{SLOT}.X_HW_LANBIND.Lan1Enable",
+                "value": "true",
+                "type": "xsd:boolean"
+            })],
+            &hw_params,
+            &hw_types,
+        );
+        assert_eq!(hw_updates[0]["value"], "1");
+        assert_eq!(hw_updates[0]["type"], "xsd:unsignedInt");
+
+        let f663_params = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Enable",
+            "true",
+        )]);
+        let f663_types = HashMap::from([(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Enable".to_string(),
+            "xsd:boolean".to_string(),
+        )]);
+        let f663_updates = normalize_wan_generated_updates(
+            vec![serde_json::json!({
+                "name": "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.{SLOT}.Enable",
+                "value": "true",
+                "type": "xsd:boolean"
+            })],
+            &f663_params,
+            &f663_types,
+        );
+        assert_eq!(f663_updates[0]["value"], "true");
+    }
+
+    #[test]
+    fn detects_cached_zte_port_binding_and_link_config_only_with_vlan_leaf() {
+        let pb = wan_map(&[(
+            "InternetGatewayDevice.X_ZTE-COM_PortBinding.1.WANInterface",
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.2",
+        )]);
+        assert!(has_zte_port_binding(&pb));
+
+        let hg10c_gpon = wan_map(&[(
+            "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.4.WANGponLinkConfig.GPONLinkStatus",
+            "Up",
+        )]);
+        assert!(
+            detect_wcd_link_config(&hg10c_gpon, 4).is_none(),
+            "LinkConfig without VLANIDMark must not be treated as VLAN target"
+        );
+    }
+
+    #[test]
+    fn prefers_cached_zte_port_binding_over_slot_lan_interface() {
+        assert!(should_use_zte_port_binding(
+            &[],
+            true,
+            Some("X_ZTE-COM_LanInterface"),
+            "zte"
+        ));
+        assert!(should_use_zte_port_binding(&[], false, None, "zte"));
+        assert!(!should_use_zte_port_binding(&[], false, Some("X_ZTE-COM_LanInterface"), "zte"));
+        assert!(!should_use_zte_port_binding(&[], false, None, "generic"));
+        assert!(!should_use_zte_port_binding(
+            &["Lan1Enable".to_string()],
+            true,
+            None,
+            "zte"
+        ));
+    }
+
+    #[test]
+    fn validates_wan_vlan_input_range() {
+        assert_eq!(parse_wan_vlan_input(None).unwrap(), None);
+        assert_eq!(parse_wan_vlan_input(Some("")).unwrap(), None);
+        assert_eq!(parse_wan_vlan_input(Some(" 555 ")).unwrap(), Some(555));
+        assert_eq!(parse_wan_vlan_input(Some("0")).unwrap(), Some(0));
+        assert!(parse_wan_vlan_input(Some("abc")).is_err());
+        assert!(parse_wan_vlan_input(Some("4095")).is_err());
+    }
+
+    #[test]
+    fn builds_vlan_updates_from_cached_vendor_capabilities() {
+        let base = "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.{SLOT}";
+        let wcd_base = "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1";
+
+        // F663NV3a: VLAN hanya di X_CT-COM_WANGponLinkConfig.
+        let f663 = build_wan_vlan_updates(
+            base,
+            wcd_base,
+            Some("X_CT-COM_WANGponLinkConfig"),
+            None,
+            None,
+            None,
+            None,
+            "ciot_xpon",
+            Some(550),
+            false,
+        );
+        assert!(f663.iter().any(|u| u["name"].as_str().unwrap().ends_with("X_CT-COM_WANGponLinkConfig.Enable")));
+        assert!(f663.iter().any(|u| u["name"].as_str().unwrap().ends_with("X_CT-COM_WANGponLinkConfig.VLANIDMark") && u["value"] == "550"));
+        assert!(f663.iter().any(|u| u["name"].as_str().unwrap().ends_with("X_CT-COM_WANGponLinkConfig.Mode") && u["value"] == "2"));
+
+        // Tenda HG7/HG3/GH10c: utamakan WCD X_TDTC_VLAN, jangan kirim WANEponLinkConfig ganda.
+        let tenda = build_wan_vlan_updates(
+            base,
+            wcd_base,
+            Some("WANEponLinkConfig"),
+            Some("X_TDTC_VLAN"),
+            Some("X_TDTC_VLANEnabled"),
+            None,
+            None,
+            "generic",
+            Some(550),
+            false,
+        );
+        assert_eq!(tenda.len(), 2);
+        assert!(tenda.iter().all(|u| !u["name"].as_str().unwrap().contains("LinkConfig")));
+        assert!(tenda.iter().any(|u| u["name"].as_str().unwrap().ends_with("X_TDTC_VLAN") && u["value"] == "550"));
+        assert!(tenda.iter().any(|u| u["name"].as_str().unwrap().ends_with("X_TDTC_VLANEnabled") && u["value"] == "true"));
+
+        // F670L: VLAN di leaf slot + X_ZTE-COM_VLANEnable.
+        let zte = build_wan_vlan_updates(
+            base,
+            wcd_base,
+            None,
+            None,
+            None,
+            Some("X_ZTE-COM_VLANID"),
+            Some("X_ZTE-COM_VLANEnable"),
+            "zte",
+            Some(555),
+            true,
+        );
+        assert_eq!(zte.len(), 2);
+        assert!(zte.iter().any(|u| u["name"].as_str().unwrap().ends_with(".X_ZTE-COM_VLANID") && u["value"] == "555"));
+        assert!(zte.iter().any(|u| u["name"].as_str().unwrap().ends_with(".X_ZTE-COM_VLANEnable") && u["value"] == "true"));
+
+        // Tanpa VLAN: WCD baru disiapkan untagged, WCD lama tidak diubah.
+        let new_tenda = build_wan_vlan_updates(
+            base,
+            wcd_base,
+            Some("WANEponLinkConfig"),
+            Some("X_TDTC_VLAN"),
+            Some("X_TDTC_VLANEnabled"),
+            None,
+            None,
+            "generic",
+            None,
+            true,
+        );
+        assert_eq!(new_tenda.len(), 2);
+        assert!(new_tenda.iter().any(|u| u["name"].as_str().unwrap().ends_with("X_TDTC_VLAN") && u["value"] == "0"));
+        assert!(new_tenda.iter().any(|u| u["name"].as_str().unwrap().ends_with("X_TDTC_VLANEnabled") && u["value"] == "false"));
+        let existing_tenda = build_wan_vlan_updates(
+            base,
+            wcd_base,
+            Some("WANEponLinkConfig"),
+            Some("X_TDTC_VLAN"),
+            Some("X_TDTC_VLANEnabled"),
+            None,
+            None,
+            "generic",
+            None,
+            false,
+        );
+        assert!(existing_tenda.is_empty());
     }
 }
