@@ -120,10 +120,56 @@ function huaweiBindSummary(wan) {
   return enabled.join(', ');
 }
 
-export function renderWanTab({ device, params, editCell, tasks = [] }) {
+function collectZtePortBindings(params) {
+  const instances = new Map();
+  params.forEach((param) => {
+    const match = (param.path || '').match(
+      /^InternetGatewayDevice\.X_ZTE-COM_PortBinding\.(\d+)\.(WANInterface|LANInterface)$/,
+    );
+    if (!match) return;
+    const instance = match[1];
+    const entry = instances.get(instance) || { instance };
+    if (match[2] === 'WANInterface') {
+      entry.wanInterface = String(param.value ?? '').trim();
+    } else {
+      entry.lanInterface = String(param.value ?? '').trim();
+      entry.lanPath = param.path;
+    }
+    instances.set(instance, entry);
+  });
+
+  const bindings = new Map();
+  [...instances.values()]
+    .sort((a, b) => parseInt(a.instance, 10) - parseInt(b.instance, 10))
+    .forEach((entry) => {
+      const wan = (entry.wanInterface || '').replace(/\.+$/, '');
+      const lanRaw = entry.lanInterface || '';
+      if (!wan || !lanRaw) return;
+      const lans = lanRaw
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (!lans.length) return;
+      const list = bindings.get(wan) || [];
+      list.push({
+        instance: entry.instance,
+        lanPath: entry.lanPath,
+        lanValue: lanRaw,
+        lans,
+      });
+      bindings.set(wan, list);
+    });
+  return bindings;
+}
+
+export function renderWanTab({ device, params, editCell, editButton, tasks = [] }) {
   const wans = collectWanSlots(params);
   const portMappings = collectPortMappings(params);
   const { lans: lanOptions, wlans: wlanOptions } = collectBindOptions(params);
+  const ztePortBindings = collectZtePortBindings(params);
+  const interfaceLabels = new Map(
+    [...lanOptions, ...wlanOptions].map((opt) => [opt.value, opt.label]),
+  );
   const wanModes = collectWanModes(params);
   const defaultModeOptions = wanModes.WANPPPConnection
     .map((mode) => `<option value="${esc(mode)}">${esc(wanModeLabel(mode))}</option>`)
@@ -190,6 +236,7 @@ export function renderWanTab({ device, params, editCell, tasks = [] }) {
       'X_TDTC_LanInterface',
     ]);
     const hwBindSummary = bindValue ? '' : huaweiBindSummary(wan);
+    const zteBindEntries = bindValue ? [] : (ztePortBindings.get(wan.base) || []);
 
     const shortSlot = wan.base.replace('InternetGatewayDevice.WANDevice.1.', '');
     const status = wan.leaves.ConnectionStatus || '-';
@@ -225,7 +272,18 @@ export function renderWanTab({ device, params, editCell, tasks = [] }) {
         <td class="mono">${esc(wan.leaves.MACAddress || '-')}</td>
         <td>${bindValue
           ? editCell(wan.base + '.' + bindKey, bindValue)
-          : (hwBindSummary ? `<span class="mono">${esc(hwBindSummary)}</span>` : '-')}</td>
+          : (hwBindSummary
+            ? `<span class="mono">${esc(hwBindSummary)}</span>`
+            : (zteBindEntries.length
+              ? zteBindEntries
+                  .map((entry) => {
+                    const label = entry.lans
+                      .map((iface) => interfaceLabels.get(iface) || iface)
+                      .join(', ');
+                    return `<span class="edit-cell">${editButton(entry.lanPath, entry.lanValue)}<span class="mono">${esc(label)}</span></span>`;
+                  })
+                  .join('<br>')
+              : '-'))}</td>
       </tr>`;
   }).join('');
 
