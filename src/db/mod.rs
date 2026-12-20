@@ -718,6 +718,25 @@ impl Db {
         Ok(map)
     }
 
+    /// Cached XSD parameter types (path -> xsd:type) used to send SetParameterValues
+    /// with the type the ONT actually declared instead of always xsd:string.
+    pub fn get_device_param_types(&self, device_id: &str) -> Result<HashMap<String, String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT path, param_type FROM device_parameters
+             WHERE device_id = ?1 AND trim(coalesce(param_type, '')) != ''",
+        )?;
+        let mut map = HashMap::new();
+        let rows = stmt.query_map(params![device_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (k, v) = row?;
+            map.insert(k, v);
+        }
+        Ok(map)
+    }
+
     pub fn get_device_params_list(&self, device_id: &str) -> Result<Vec<ParamRecord>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(

@@ -309,8 +309,14 @@ pub fn resolve_superuser_params(
             &["InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.Password"],
         ),
         "fiberhome" => (
-            &["InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername"],
-            &["InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword"],
+            &[
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername",
+                "InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername",
+            ],
+            &[
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword",
+                "InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword",
+            ],
         ),
         _ => (
             &[
@@ -336,6 +342,21 @@ pub fn resolve_superuser_params(
     };
 
     let mut updates = Vec::new();
+    // FiberHome keeps the full-admin web account disabled unless Enable=true.
+    // Always re-enable it when rotating the superadmin credentials so the new
+    // username/password can actually be used to log in to the ONT GUI.
+    if vendor_profile == "fiberhome" {
+        if let Some(path) = pick(&[
+            "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.Enable",
+            "InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.Enable",
+        ]) {
+            updates.push(serde_json::json!({
+                "name": path,
+                "value": "true",
+                "type": "xsd:boolean"
+            }));
+        }
+    }
     if !username.is_empty() {
         if let Some(path) = pick(u_cands) {
             updates.push(serde_json::json!({
@@ -378,8 +399,14 @@ pub fn resolve_regular_user_params(
             &["InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.Password"],
         ),
         "fiberhome" => (
-            &["InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebUsername"],
-            &["InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword"],
+            &[
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebUsername",
+                "InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebUsername",
+            ],
+            &[
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword",
+                "InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebPassword",
+            ],
         ),
         _ => (
             &[
@@ -401,6 +428,18 @@ pub fn resolve_regular_user_params(
     };
 
     let mut updates = Vec::new();
+    if vendor_profile == "fiberhome" {
+        if let Some(path) = pick(&[
+            "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.UserEnable",
+            "InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.UserEnable",
+        ]) {
+            updates.push(serde_json::json!({
+                "name": path,
+                "value": "true",
+                "type": "xsd:boolean"
+            }));
+        }
+    }
     if !username.is_empty() {
         if let Some(path) = pick(u_cands) {
             updates.push(serde_json::json!({
@@ -2636,6 +2675,17 @@ pub async fn cwmp_handler(
                             })
                             .map(|pf| format!("{} ({})", pf.name.trim(), pf.code.trim()))
                             .collect();
+                        // Any per-parameter fault (9005 invalid name, 9007 invalid value,
+                        // 9008 non-writable, etc.) must not block the remaining parameters.
+                        // Example: FiberHome may reject WebSuperUsername but still accept
+                        // WebSuperPassword/Enable in a follow-up task.
+                        let mut failed_names: Vec<String> = param_faults
+                            .iter()
+                            .map(|pf| pf.name.trim().to_string())
+                            .filter(|name| !name.is_empty())
+                            .collect();
+                        failed_names.sort();
+                        failed_names.dedup();
                         let active_is_set =
                             sess.active_task_type.as_deref() == Some("set_params");
                         let active_params: Vec<serde_json::Value> = if active_is_set {
@@ -2704,14 +2754,14 @@ pub async fn cwmp_handler(
                         }
 
                         let mut remaining: Vec<serde_json::Value> = Vec::new();
-                        if active_is_set && !invalid_names.is_empty() {
+                        if active_is_set && !failed_names.is_empty() {
                             if let Some(ref pl) = sess.active_task_payload {
                                 if let Some(arr) = pl["params"].as_array() {
                                     remaining = arr
                                         .iter()
                                         .filter(|item| {
                                             let name = item["name"].as_str().unwrap_or("");
-                                            !invalid_names.iter().any(|bad| {
+                                            !failed_names.iter().any(|bad| {
                                                 bad == name
                                                     || (bad.ends_with('.')
                                                         && name.starts_with(bad.as_str()))
@@ -3256,6 +3306,72 @@ mod tests {
         assert_eq!(
             super_params[0]["name"].as_str(),
             Some("InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName")
+        );
+    }
+
+    #[test]
+    fn fiberhome_user_resolver_reenables_admin_and_regular_accounts() {
+        let pmap = HashMap::from([
+            (
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.Enable".to_string(),
+                "false".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.UserEnable".to_string(),
+                "false".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername"
+                    .to_string(),
+                "admin".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword"
+                    .to_string(),
+                "old".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebUsername"
+                    .to_string(),
+                "user".to_string(),
+            ),
+            (
+                "InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword"
+                    .to_string(),
+                "old".to_string(),
+            ),
+        ]);
+        let super_params = resolve_superuser_params("fiberhome", &pmap, "superadmin", "newpass");
+        assert_eq!(super_params.len(), 3);
+        assert_eq!(
+            super_params[0]["name"].as_str(),
+            Some("InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.Enable")
+        );
+        assert_eq!(super_params[0]["value"].as_str(), Some("true"));
+        assert_eq!(super_params[0]["type"].as_str(), Some("xsd:boolean"));
+        assert_eq!(
+            super_params[1]["name"].as_str(),
+            Some("InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername")
+        );
+        assert_eq!(
+            super_params[2]["name"].as_str(),
+            Some("InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword")
+        );
+
+        let regular_params = resolve_regular_user_params("fiberhome", &pmap, "u2", "p2");
+        assert_eq!(regular_params.len(), 3);
+        assert_eq!(
+            regular_params[0]["name"].as_str(),
+            Some("InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.UserEnable")
+        );
+        assert_eq!(regular_params[0]["value"].as_str(), Some("true"));
+        assert_eq!(
+            regular_params[1]["name"].as_str(),
+            Some("InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebUsername")
+        );
+        assert_eq!(
+            regular_params[2]["name"].as_str(),
+            Some("InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword")
         );
     }
 }

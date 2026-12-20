@@ -1571,6 +1571,45 @@ async fn reboot_device(
     )
 }
 
+/// Normalize UI/API values to the lexical form declared by the parameter's XSD
+/// type. FiberHome (and several other ONTs) reject boolean `Enable` updates when
+/// they are sent as plain xsd:string, or when values like `disable/0/false` are
+/// not normalized to a valid boolean literal.
+///
+/// `current_value` is the value the CPE last reported for this parameter. Some
+/// firmwares (mostly ZTE/Huawei) only accept `1`/`0` for booleans even though
+/// both forms are valid xsd:boolean, so keep the same lexical style the CPE
+/// itself uses to avoid regressions on those devices.
+fn normalize_param_value_for_type(
+    value: &str,
+    xsd_type: &str,
+    current_value: Option<&str>,
+) -> String {
+    let ty = xsd_type.trim().to_ascii_lowercase();
+    if ty.contains("boolean") {
+        let normalized = match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" | "enable" | "enabled" | "aktif" => Some(true),
+            "0" | "false" | "no" | "off" | "disable" | "disabled" | "nonaktif" | "mati" => {
+                Some(false)
+            }
+            _ => None,
+        };
+        if let Some(flag) = normalized {
+            let numeric_style = matches!(current_value.map(str::trim), Some("1") | Some("0"));
+            return if numeric_style {
+                if flag { "1" } else { "0" }.to_string()
+            } else if flag {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            };
+        }
+    } else if ty.contains("int") || ty.contains("unsigned") || ty.contains("long") {
+        return value.trim().to_string();
+    }
+    value.to_string()
+}
+
 async fn set_device_params(
     State(st): State<ApiState>,
     Path(id): Path<String>,
@@ -1582,14 +1621,26 @@ async fn set_device_params(
             Json(serde_json::json!({ "ok": false, "error": "Device not found" })),
         );
     };
+    let stored_types = st.db.get_device_param_types(&id).unwrap_or_default();
+    let stored_values = st.db.get_device_params_map(&id).unwrap_or_default();
     let items: Vec<serde_json::Value> = req
         .params
         .into_iter()
         .map(|p| {
+            let param_type = p
+                .param_type
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| stored_types.get(&p.name).cloned())
+                .unwrap_or_else(|| "xsd:string".to_string());
+            let value = normalize_param_value_for_type(
+                &p.value,
+                &param_type,
+                stored_values.get(&p.name).map(String::as_str),
+            );
             serde_json::json!({
                 "name": p.name,
-                "value": p.value,
-                "type": p.param_type.unwrap_or_else(|| "xsd:string".to_string())
+                "value": value,
+                "type": param_type
             })
         })
         .collect();
@@ -3619,5 +3670,38 @@ fn serve_asset(path: &str) -> impl IntoResponse {
                 .into_response()
         }
         None => (StatusCode::NOT_FOUND, "404 Not Found").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_param_value_for_type;
+
+    #[test]
+    fn normalizes_boolean_and_numeric_values() {
+        assert_eq!(normalize_param_value_for_type("false", "xsd:boolean", None), "false");
+        assert_eq!(normalize_param_value_for_type("0", "boolean", None), "false");
+        assert_eq!(normalize_param_value_for_type("Disable", "xsd:boolean", None), "false");
+        assert_eq!(normalize_param_value_for_type("1", "xsd:boolean", None), "true");
+        assert_eq!(normalize_param_value_for_type("true", "xsd:boolean", None), "true");
+        assert_eq!(
+            normalize_param_value_for_type(" 42 ", "xsd:unsignedInt", None),
+            "42"
+        );
+        assert_eq!(normalize_param_value_for_type(" Pa ss ", "xsd:string", None), " Pa ss ");
+        // Keep the CPE's own boolean lexical style (1/0) when it reports that style.
+        assert_eq!(
+            normalize_param_value_for_type("disable", "xsd:boolean", Some("1")),
+            "0"
+        );
+        assert_eq!(
+            normalize_param_value_for_type("enable", "xsd:boolean", Some("0")),
+            "1"
+        );
+        // CPEs that report true/false keep true/false.
+        assert_eq!(
+            normalize_param_value_for_type("0", "xsd:boolean", Some("true")),
+            "false"
+        );
     }
 }

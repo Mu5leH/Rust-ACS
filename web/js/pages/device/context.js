@@ -11,9 +11,12 @@ import {
 
 export function createDeviceContext(device, params, tasks, thresholds = null, profile = null) {
   const pmap = {};
+  const ptypeMap = {};
   params.forEach((param) => {
     pmap[param.path] = param.value;
+    if (param.param_type) ptypeMap[param.path] = param.param_type;
   });
+  const inferType = (path) => ptypeMap[path] || '';
 
   const editButton = (path, value) => `
     <button
@@ -23,7 +26,8 @@ export function createDeviceContext(device, params, tasks, thresholds = null, pr
       data-action="edit-param"
       data-id="${esc(device.id)}"
       data-path="${esc(path)}"
-      data-value="${esc(value ?? '')}">
+      data-value="${esc(value ?? '')}"
+      data-type="${esc(inferType(path))}">
       ${icon('edit', 'icon-sm')}
     </button>`;
 

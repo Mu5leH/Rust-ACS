@@ -223,13 +223,25 @@ export const deviceDetailActions = {
     const id = el.dataset.id;
     const path = el.dataset.path;
     const currentValue = el.dataset.value || '';
-    const newValue = prompt(t('Edit parameter:\n{path}', { path }), currentValue);
-    if (newValue === null) return;
+    const paramType = el.dataset.type || '';
+    const rawValue = prompt(t('Edit parameter:\n{path}', { path }), currentValue);
+    if (rawValue === null) return;
 
+    let newValue = rawValue;
+    if (/boolean/i.test(paramType)) {
+      const lowered = rawValue.trim().toLowerCase();
+      if (['1', 'true', 'yes', 'on', 'enable', 'enabled', 'aktif'].includes(lowered)) newValue = 'true';
+      else if (['0', 'false', 'no', 'off', 'disable', 'disabled', 'nonaktif', 'mati'].includes(lowered)) newValue = 'false';
+    } else if (/int|unsigned|long/i.test(paramType)) {
+      newValue = rawValue.trim();
+    }
+
+    const param = { name: path, value: newValue };
+    if (paramType) param.param_type = paramType;
     const result = await api(`/api/devices/${encodeURIComponent(id)}/params`, {
       method: 'POST',
       body: JSON.stringify({
-        params: [{ name: path, value: newValue }],
+        params: [param],
         summon: true,
       }),
     });
@@ -556,10 +568,22 @@ export const deviceDetailActions = {
       if (username) updates.push({ name: pickPath(userCandidates), value: username });
       if (password) updates.push({ name: pickPath(passCandidates), value: password });
     } else if (role === 'super') {
+      if (vendor === 'fiberhome') {
+        const enablePath = pickPath([
+          'InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.Enable',
+          'InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.Enable',
+        ]);
+        if (detected.includes(enablePath)) {
+          updates.push({ name: enablePath, value: 'true', param_type: 'xsd:boolean' });
+        }
+      }
       const userCandidates = vendor === 'huawei'
         ? ['InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName']
         : vendor === 'fiberhome'
-          ? ['InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername']
+          ? [
+              'InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername',
+              'InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebSuperUsername',
+            ]
           : [
               'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminName',
               'InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.UserName',
@@ -573,7 +597,10 @@ export const deviceDetailActions = {
       const passCandidates = vendor === 'huawei'
         ? ['InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.Password']
         : vendor === 'fiberhome'
-          ? ['InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword']
+          ? [
+              'InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword',
+              'InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebSuperPassword',
+            ]
           : [
               'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.AdminPassword',
               'InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.2.Password',
@@ -587,10 +614,22 @@ export const deviceDetailActions = {
       if (username) updates.push({ name: pickPath(userCandidates), value: username });
       if (password) updates.push({ name: pickPath(passCandidates), value: password });
     } else {
+      if (vendor === 'fiberhome') {
+        const enablePath = pickPath([
+          'InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.UserEnable',
+          'InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.UserEnable',
+        ]);
+        if (detected.includes(enablePath)) {
+          updates.push({ name: enablePath, value: 'true', param_type: 'xsd:boolean' });
+        }
+      }
       const userCandidates = vendor === 'huawei'
         ? ['InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.UserName']
         : vendor === 'fiberhome'
-          ? ['InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebUsername']
+          ? [
+              'InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebUsername',
+              'InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebUsername',
+            ]
           : [
               'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserName',
               'InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.UserName',
@@ -602,7 +641,10 @@ export const deviceDetailActions = {
       const passCandidates = vendor === 'huawei'
         ? ['InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.Password']
         : vendor === 'fiberhome'
-          ? ['InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword']
+          ? [
+              'InternetGatewayDevice.DeviceInfo.X_FH_Account.X_FH_WebUserInfo.WebPassword',
+              'InternetGatewayDevice.X_FH_Account.X_FH_WebUserInfo.WebPassword',
+            ]
           : [
               'InternetGatewayDevice.X_TDTC_UserInterface.X_TDTC_WebUserInfo.UserPassword',
               'InternetGatewayDevice.UserInterface.X_HW_WebUserInfo.1.Password',
